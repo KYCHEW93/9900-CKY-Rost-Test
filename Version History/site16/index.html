@@ -1,0 +1,707 @@
+<!doctype html><html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Staff Schedule</title>
+<style>body{font-family:Calibri,Arial,sans-serif;margin:0;background:#f5f6f8;color:#222}
+header{background:#1f4e79;color:#fff;padding:10px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header button{background:none;color:#fff;border:0;padding:6px 10px;cursor:pointer;border-bottom:2px solid transparent}
+header button.on{border-color:#fff;font-weight:bold}.sp{flex:1}
+main{padding:16px;max-width:1400px;margin:auto}
+button{cursor:pointer}.btn{background:#1f4e79;color:#fff;border:0;border-radius:4px;padding:6px 12px}
+.btn.alt{background:#fff;color:#1f4e79;border:1px solid #1f4e79}.btn.bad{background:#b3261e}.btn:disabled{opacity:.4;cursor:not-allowed}
+.card{background:#fff;border:1px solid #ddd;border-radius:6px;padding:12px;margin-bottom:14px}
+table{border-collapse:collapse;font-size:13px}td,th{border:1px solid #ccc;padding:3px 6px;text-align:center}
+th{background:#eef2f7}.scroll{overflow-x:auto}td.c{cursor:pointer;min-width:74px}td.c:hover{background:#fff6cc}
+.days{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}
+.day{background:#fff;border:1px solid #ccc;border-radius:4px;padding:6px;min-height:46px;cursor:pointer;text-align:left}
+.day small{color:#777}.day.lv{background:#c6efce}
+.tag{display:inline-block;padding:1px 6px;border-radius:8px;font-size:12px;background:#ddd}
+.tag.pending,.tag.submitted{background:#ffe08a}.tag.approved{background:#c6efce}.tag.rejected{background:#f4b6b1}.tag.bd{background:#f9c7a0}
+.modal{position:fixed;inset:0;background:#0006;display:flex;align-items:center;justify-content:center}
+.modal>div{background:#fff;padding:18px;border-radius:8px;width:340px;display:grid;gap:8px}
+input,select{padding:5px;border:1px solid #bbb;border-radius:4px}.err{color:#b3261e}
+
+.day.we{background:#fff1e0;border-color:#f5a04a}.day.we.lv{background:#c6efce}
+.mk-H{background:#f4b6b1}.mk-o{background:#ffe08a}.mk-w{background:#c6efce}.day.mk-H,.day.mk-o,.day.mk-w{border-color:#888}
+.days b.wk{color:#c4630b}th.we{background:#f5b97a}td.sticky,th.sticky{position:sticky;left:0;background:#eef2f7;z-index:1;text-align:left}
+label{display:block}td label{display:inline}.rz{position:absolute;right:0;top:0;bottom:0;width:7px;cursor:col-resize}.rz:hover{background:#1f4e79}
+.btn.sm{padding:1px 8px;font-size:11px}.alert{background:#fde7e5;border:1px solid #b3261e;border-radius:6px;padding:8px;margin:6px 0}.fx td{overflow:hidden}
+.hsel{background:#fff;color:#222;border-radius:4px;padding:3px 6px;border:0}.days{grid-template-columns:repeat(7,minmax(0,1fr))}.card{box-sizing:border-box}
+.modal{z-index:1000;overflow-y:auto;padding:12px;box-sizing:border-box}
+.modal>div{width:min(340px,100%);max-height:calc(100vh - 24px);overflow-y:auto;box-sizing:border-box}
+@media (max-width:640px){
+ header{padding:6px 8px;gap:2px;font-size:14px}.sp{display:none}header button{padding:6px 6px}
+ main{padding:8px}.card{padding:8px}
+ input,select{font-size:16px;max-width:100%}.btn{padding:8px 12px}.btn.sm{padding:4px 8px}
+ table{font-size:12px}td.c{min-width:56px}td.sticky,th.sticky{min-width:70px;max-width:100px;font-size:11px}
+ .days{gap:3px}.day{padding:3px;min-height:56px;font-size:11px;overflow:hidden;word-break:break-word}.day .mt{display:none}
+ .modal>div{padding:14px}
+}.fx input,.fx select{width:100%;box-sizing:border-box}
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.24.7/babel.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.0/dist/umd/supabase.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+<script src="config.js"></script>
+</head><body><div id="root">Loading…</div>
+<script type="text/babel">
+const { useEffect, useState, useCallback } = React
+// Your Supabase details live in config.js (next to this file), so this file can be replaced freely.
+const CFG = window.SCHED_CONFIG || {}
+if (!CFG.SUPABASE_URL || !CFG.SUPABASE_ANON_KEY || /YOUR-/.test(CFG.SUPABASE_URL + CFG.SUPABASE_ANON_KEY)) {
+  document.getElementById('root').innerHTML = '<p style="padding:24px;font-family:sans-serif">config.js is missing or not filled in. Upload a file called config.js next to index.html (copy config-example.js and fill in your Supabase URL and key).</p>'
+  throw new Error('config.js missing')
+}
+const sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY)
+const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
+const isBlank = s => !s || (!s.code && !s.outlet_id && !s.in_time)
+// OD / RD for blank days. Weeks run Mon-Sun. RD goes ONLY on the last blank day of a week, all other blanks get OD.
+// A week that runs into the next month: the next month's days count only if that month is out (confirmed);
+// if it is not out yet, the last in-month blank stays OD because a later blank day may still appear.
+function offDays(empId, n, firstDow, shifts, nextShifts, nextOut) {
+  const out = {}
+  for (let start = 1 - firstDow; start <= n; start += 7) {
+    const blanks = []; let manualRD = false, laterBlank = false, laterUnknown = false
+    for (let d = start; d < start + 7; d++) {
+      if (d < 1) continue                                   // belongs to the previous month's file
+      if (d <= n) { const s = shifts[empId + '|' + d]; if (isBlank(s)) blanks.push(d); else if (s.code === 'RD') manualRD = true }
+      else if (!nextOut) laterUnknown = true
+      else if (isBlank(nextShifts[empId + '|' + (d - n)])) laterBlank = true
+    }
+    blanks.forEach((d, i) => { out[d] = (i === blanks.length - 1 && !manualRD && !laterBlank && !laterUnknown) ? 'RD' : 'OD' })
+  }
+  return out
+}
+// Fills YOUR original template (ScheduleTemplate.xlsx) so layout/colours/rules are preserved.
+async function exportExcel({ month, location, employees, shifts, nextShifts = {}, nextOut = false }) {
+  const buf = await (await fetch('./ScheduleTemplate.xlsx')).arrayBuffer()
+  const wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf)
+  const ws = wb.worksheets[0]
+  ws.getCell('C2').value = location
+  ws.getCell('C3').value = MON[+month.slice(5) - 1]
+  ws.getCell('D3').value = month.slice(0, 4)
+  const style = (from, to) => { const s = ws.getRow(from), t = ws.getRow(to); t.height = s.height
+    for (let c = 1; c <= 37; c++) t.getCell(c).style = JSON.parse(JSON.stringify(s.getCell(c).style)) }
+  for (let r = 7; r <= 12; r++) for (let c = 1; c <= 37; c++) ws.getRow(r).getCell(c).value = null // remove sample rows
+  const n = new Date(+month.slice(0, 4), +month.slice(5), 0).getDate()
+  const firstDow = (new Date(+month.slice(0, 4), +month.slice(5) - 1, 1).getDay() + 6) % 7        // Mon = 0
+  employees.forEach((e, i) => {
+    const r = 7 + i * 3, off = offDays(e.id, n, firstDow, shifts, nextShifts, nextOut)
+    if (i >= 2) for (let k = 0; k < 3; k++) style(10 + k, r + k)
+    ;[String(i + 1), e.dept, e.emp_no, e.name, e.position].forEach((v, k) => (ws.getRow(r).getCell(k + 1).value = v))
+    ;['In', 'Out', 'SITE ID'].forEach((v, k) => (ws.getRow(r + k).getCell(6).value = v))
+    for (let d = 1; d <= n; d++) {
+      const s = shifts[e.id + '|' + d]; let a = null, b = null, site = null
+      if (isBlank(s)) a = b = off[d]                                                   // unassigned -> OD / RD
+      else if (s.code) { if (s.code === 'OD' || s.code === 'RD') a = b = s.code; else { a = '0800'; b = '1700' } } // other leave codes -> 0800-1700, no site
+      else { a = s.in_time || null; b = s.out_time || null; site = s.site_id || null }
+      ws.getRow(r).getCell(6 + d).value = a; ws.getRow(r + 1).getCell(6 + d).value = b; ws.getRow(r + 2).getCell(6 + d).value = site
+    }
+  })
+  const out = await wb.xlsx.writeBuffer()
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
+  a.download = `Schedule_${month}.xlsx`; a.click()
+}
+
+const DN=['Mon','Tue','Wed','Thu','Fri','Sat','Sun']
+function makeScheduler(ctx){
+function days(){const[y,m]=ctx.month.split('-').map(Number),n=new Date(y,m,0).getDate(),a=[];for(let d=1;d<=n;d++){const dow=(new Date(y,m-1,d).getDay()+6)%7;a.push({d,dow,we:dow>=5})}return a}
+function weeks(D){const W=[];D.forEach((x,i)=>{if(i==0||x.dow==0)W.push({idx:[],wd:0,we:0});const w=W[W.length-1];w.idx.push(i);x.w=W.length-1;x.we?w.we++:w.wd++});
+W.forEach(w=>{w.full=w.idx.length==7;w.wdT=w.full?3:Math.round(3*w.wd/5);w.weT=w.we>0?1:0;w.T=w.wdT+w.weT});return W}
+function dl(d){const[y,m]=ctx.month.split('-').map(Number);return new Date(y,m-1,d).toLocaleDateString('en-GB',{day:'numeric',month:'short'})}
+
+const allowed=s=>(s.outlet_ids&&s.outlet_ids.length)?s.outlet_ids:ctx.outlets.map(t=>t.id);
+const sIdx=id=>ctx.outlets.findIndex(t=>t.id==id);
+const noDay=(s,dow)=>(s.noDays||[]).includes(dow);
+const sName=id=>(ctx.outlets[sIdx(id)]||{name:'?'}).name;
+function validate(sch,req,D,W){
+ const I=[],f={},st=ctx.staff,set=ctx.set,o={h:3,w:2,s:1},ns=ctx.outlets.length;
+ const add=(l,msg,k)=>{I.push({l,msg});if(k&&(!f[k]||o[l]>o[f[k]]))f[k]=l};
+ st.forEach(s=>{let run=0;
+  D.forEach(x=>{const k=s.id+'|'+x.d,r=req[k],w=sch[k];
+   if(w){run++;if(run>set.maxRun)add('w',`${s.name}: ${run} work days in a row by ${dl(x.d)}`,k);if(!allowed(s).includes(w))add('h',`${s.name}: not allowed to work in ${sName(w)} (${dl(x.d)})`,k)}else run=0;
+   if(r=='H'&&w)add('h',`${s.name}: scheduled on ${dl(x.d)} but hard off requested`,k);
+   if(w&&noDay(s,x.dow)&&r!='L')add('s',`${s.name}: working on ${dl(x.d)}, a preferred-off weekday (${DN[x.dow]})`,k);
+   if(r=='L'&&!w)add('h',`${s.name}: locked shift on ${dl(x.d)} is missing`,k);
+   if(r=='o'&&w)add('s',`${s.name}: preferred off on ${dl(x.d)} not met`,k);
+   if(r=='w'&&!w&&!s.part)add('s',`${s.name}: preferred shift on ${dl(x.d)} not met`,k)});
+  W.forEach((w,wi)=>{if(s.part)return;let wd=0,we=0;w.idx.forEach(i=>{if(sch[s.id+'|'+D[i].d])D[i].we?we++:wd++});
+   const t=wd+we,wk='W'+s.id+'|'+wi,lab='Week '+(wi+1);
+   if(t>w.T)add('w',`${s.name}: ${lab} has ${t} shift(s), over the ${w.T} standard`,wk);
+   else if(t<w.T)add('w',`${s.name}: ${lab} has ${t} shift(s), under the ${w.T} standard`,wk);
+   if(w.full){if(wd<3)add('w',`${s.name}: ${lab} has only ${wd} weekday shift(s), need 3`,wk);if(we<1)add('w',`${s.name}: ${lab} has no weekend shift`,wk)}})});
+ D.forEach(x=>{const cnt={};let av=0,av2=0;
+  st.forEach(s=>{const k=s.id+'|'+x.d,r=req[k];if(sch[k])cnt[sch[k]]=(cnt[sch[k]]||0)+1;if(!s.part&&r!='H')av++;if(!s.part&&r!='H'&&r!='o'&&!noDay(s,x.dow))av2++});
+  ctx.outlets.forEach(t=>{const opt=(t.optional_days||[]).includes(x.dow),c=cnt[t.id]||0,pool=st.filter(s=>!s.part&&allowed(s).includes(t.id)&&req[s.id+'|'+x.d]!='H').length;
+   if(!pool&&!opt)add('h',`${dl(x.d)}: CONFLICT – nobody can work ${t.name} (hard offs / store limits)`,'D'+x.d);
+   else if(c==0&&!opt)add('w',`${dl(x.d)}: ${t.name} has no staff`,'D'+x.d);
+   else if(c>1)add('h',`${dl(x.d)}: ${t.name} has ${c} staff, should be 1`,'D'+x.d)});
+  if(av<ns)add('h',`${dl(x.d)}: CONFLICT – only ${av} staff available for ${ns} stores`,'D'+x.d);
+  else if(av2<ns)add('s',`${dl(x.d)}: CONFLICT – preferred-off requests clash with store coverage`,'D'+x.d)});
+ return{I,f}}
+
+function gen(){
+ const D=days(),W=weeks(D),st=ctx.staff,req=ctx.req,prev=ctx.prev,set=ctx.set,ns=ctx.outlets.length;let best=null,bs=1e9;
+ const can=(j,si)=>allowed(st[j]).includes(ctx.outlets[si].id);
+ for(let t=0;t<400&&bs>0;t++){
+  const sch={},run=st.map(()=>0),off=st.map(()=>0),weC=st.map(()=>0),ot=st.map(()=>0),last=st.map(()=>-1);let wk=[];
+  D.forEach((x,i)=>{
+   if(i==0||x.dow==0)wk=st.map(()=>({wd:0,we:0}));
+   const w=W[x.w],rem=w.idx.filter(k=>k>=i&&D[k].we==x.we).length,tgt=x.we?w.weT:w.wdT;
+   const done=j=>x.we?wk[j].we:wk[j].wd,r=j=>req[st[j].id+'|'+x.d];
+   const mS=Array(ns).fill(-1),fixed=new Set(),extra={},optS=new Set(ctx.outlets.map((t,q)=>(t.optional_days||[]).includes(x.dow)?q:-1)),all=[...Array(ns).keys()].sort(()=>Math.random()-.5);let ord=all;
+   const tryAug=(j,seen)=>{const o=last[j]>=0&&ord.includes(last[j])?[last[j],...ord.filter(q=>q!=last[j])]:ord;
+    for(const si of o){if(!can(j,si)||seen[si])continue;seen[si]=1;
+     if(mS[si]<0||(!fixed.has(mS[si])&&tryAug(mS[si],seen))){mS[si]=j;return true}}return false};
+   st.forEach((_,j)=>{if(r(j)!='L')return;const si=sIdx(prev[st[j].id+'|'+x.d]);fixed.add(j);
+    if(si>=0&&mS[si]<0&&can(j,si))mS[si]=j;else if(!tryAug(j,[]))extra[j]=Math.max(0,[...Array(ns).keys()].find(q=>can(j,q)))});
+   const A=[],B=[];
+   st.forEach((_,j)=>{if(r(j)=='L'||r(j)=='H'||run[j]>=set.maxRun||st[j].part)return;
+    const nd=Math.max(0,tgt-done(j)),tw=wk[j].wd+wk[j].we,pref=(r(j)=='w'?4:0)-(r(j)=='o'?5:0)-(noDay(st[j],x.dow)?5:0),flow=(run[j]>0?2:0)-(run[j]==0&&off[j]>0&&off[j]<3?2:0),rnd=Math.random()*3;
+    if(nd>0)A.push({j,s:nd/rem*10+rnd+pref+flow-(x.we?weC[j]:0)});
+    else B.push({j,s:rnd+pref+flow-tw*3-ot[j]*2})});
+   A.sort((a,b)=>b.s-a.s);B.sort((a,b)=>b.s-a.s);
+   ord=all.filter(q=>!optS.has(q));[...A,...B].forEach(c=>{if(mS.some((v,q)=>v<0&&!optS.has(q)))tryAug(c.j,[])});ord=all;A.forEach(c=>{if(!mS.includes(c.j)&&mS.some(v=>v<0))tryAug(c.j,[])});
+   const pk={};mS.forEach((j,si)=>{if(j>=0)pk[j]=si});Object.keys(extra).forEach(j=>pk[j]=extra[j]);
+   st.forEach((s,j)=>{if(j in pk){const si=pk[j];sch[s.id+'|'+x.d]=ctx.outlets[si].id;if(wk[j].wd+wk[j].we>=w.T)ot[j]++;run[j]++;off[j]=0;last[j]=si;x.we?(wk[j].we++,weC[j]++):wk[j].wd++}else{run[j]=0;off[j]++}})});
+  const V=validate(sch,req,D,W),sc=V.I.reduce((a,i)=>a+({h:100,w:10,s:1})[i.l],0);
+  if(sc<bs){bs=sc;best=sch}}
+ return best}
+
+
+return{days,weeks,validate,gen}}
+
+const ym = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+const dim = m => new Date(+m.slice(0, 4), +m.slice(5), 0).getDate()
+const wd = (m, d) => ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][new Date(+m.slice(0, 4), +m.slice(5) - 1, d).getDay()]
+const TIME = /^([01]\d|2[0-3])[0-5]\d$/
+const LOCATION = 'Rymnet HQ' // printed on the exported template
+const MARK = { H: 'Hard off', o: 'Prefer off', w: 'Prefer work', L: 'Locked' }
+const hue = (outlets, id) => { const i = outlets.findIndex(o => o.id === id); return i < 0 ? 0 : Math.round(i * 360 / Math.max(outlets.length, 1)) }
+const showV = (v, outlets) => !v ? '' : v.code || (v.outlet_id ? (outlets.find(o => o.id === v.outlet_id)?.name || '?') : v.in_time ? `${v.in_time}-${v.out_time || ''}` : '')
+const MIN_WEEK_H = (window.SCHED_CONFIG || {}).MIN_WEEK_H || 44 // alert when a FULL Mon-Sun week has fewer net hours than this
+const IDLE_MIN = (window.SCHED_CONFIG || {}).IDLE_MIN || 10 // auto sign-out after this many minutes without activity
+const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+const MONS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
+const dowOf = (m, d) => (new Date(+m.slice(0, 4), +m.slice(5) - 1, d).getDay() + 6) % 7 // Mon=0 ... Sun=6
+// Real hours: In->Out (overnight allowed). Break rule: over 5h = 30 min, over 10h = 1 h total.
+const toMin = t => (t && TIME.test(t) ? +t.slice(0, 2) * 60 + +t.slice(2) : null)
+const netHours = (a, b) => { const i = toMin(a), o = toMin(b); if (i == null || o == null) return 0; let g = (o - i) / 60; if (g <= 0) g += 24; return g - (g > 10 ? 1 : g > 5 ? 0.5 : 0) }
+const isShift = s => !!s && !s.code && !!(s.outlet_id || s.in_time)
+const fmtH = h => Math.round(h * 100) / 100 + 'h'
+const isStaffRole = r => r === 'superior' || r === 'admin' // 'locum' behaves like an employee
+const oddTime = (s, outlets) => { if (!s || s.code || !s.outlet_id || (!s.in_time && !s.out_time)) return ''; const o = outlets.find(x => x.id === s.outlet_id); if (!o) return ''
+  return (s.in_time || null) !== (o.in_time || null) || (s.out_time || null) !== (o.out_time || null) ? `${s.in_time || '?'}-${s.out_time || '?'}` : '' }
+const OddT = ({ s, outlets }) => { const t = oddTime(s, outlets); return t ? <div style={{ fontSize: 10, color: '#8a3b00', lineHeight: 1.1 }}>{t}</div> : null }
+const nextYM = m => { const d = new Date(+m.slice(0, 4), +m.slice(5), 1); return ym(d) }
+const fmtDT = t => { if (!t) return ''; const d = new Date(t), p = n => String(n).padStart(2, '0'); return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}` }
+// who asked first for the same date (hard off / prefer off only): rank 1 = earliest request
+const markRanks = rows => { const g = {}; rows.filter(r => r.kind === 'H' || r.kind === 'o').forEach(r => (g[r.day] = g[r.day] || []).push(r))
+  const out = {}; Object.values(g).forEach(l => { l.sort((a, b) => new Date(a.marked_at) - new Date(b.marked_at)); l.forEach((r, i) => { out[r.employee_id + '|' + r.day] = { rank: i + 1, total: l.length } }) }); return out }
+function MarkList({ rows, month, nameOf, meId }) {
+  const [clash, setClash] = useState(false); const rk = markRanks(rows)
+  const list = rows.filter(r => r.kind !== 'L').sort((a, b) => a.day - b.day || new Date(a.marked_at) - new Date(b.marked_at)).filter(r => !clash || (rk[r.employee_id + '|' + r.day]?.total > 1))
+  return (<div className="card scroll"><b>Requested dates this month</b> <small>(everyone can see these; earlier request = higher priority)</small>{' '}
+    <label style={{ display: 'inline' }}><input type="checkbox" checked={clash} onChange={e => setClash(e.target.checked)} /> only dates requested by 2+ people</label>
+    <table><thead><tr><th>Date</th><th>Employee</th><th>Request</th><th>Marked on</th><th>Order</th></tr></thead>
+      <tbody>{list.map(r => { const k = rk[r.employee_id + '|' + r.day], c = k && k.total > 1
+        return <tr key={r.employee_id + '|' + r.day} style={c ? { background: '#fff3cd' } : {}}><td>{String(r.day).padStart(2, '0')}/{month.slice(5)}/{month.slice(0, 4)} {DOW[dowOf(month, r.day)]}</td>
+          <td>{r.employee_id === meId ? <b>{nameOf(r.employee_id)} (me)</b> : nameOf(r.employee_id)}</td><td><span className="tag" style={{ background: { H: '#f4b6b1', o: '#ffe08a', w: '#c6efce' }[r.kind] }}>{MARK[r.kind]}</span></td>
+          <td>{fmtDT(r.marked_at)}</td><td>{c ? <b>#{k.rank} of {k.total}</b> : ''}</td></tr> })}</tbody></table>
+    {!list.length && <small>No requests.</small>}</div>)
+}
+const SELF_EDIT = ['in_schedule', 'off_days', 'outlet_ids'] // what a superior may change on their own row
+const HIDE_ROLES = ['superior', 'admin'] // a superior cannot see or edit other superiors/admins
+const dbErr = e => /emp_no/.test(e.message || '') && /duplicate|unique/i.test(e.message) ? 'This employee code already exists. Codes must be unique across ALL teams.'
+  : /email/.test(e.message || '') && /duplicate|unique/i.test(e.message) ? 'This login email is already used by another person.' : e.message
+// ---------- CPRMS roster export (CPRMS_Template.xlsx): one block per Mon-Sun week, cell = OUTLET@hours H (net of breaks) or the leave code; off days blank, OD/RD omitted ----------
+function cprmsLayout(month, employees, shifts, outlets) {
+  const y = +month.slice(0, 4), m = +month.slice(5), n = new Date(y, m, 0).getDate(), first = (new Date(y, m - 1, 1).getDay() + 6) % 7
+  const val = s => { if (!s) return null
+    if (s.code) return s.code === 'OD' || s.code === 'RD' ? null : s.code
+    if (!s.outlet_id && !s.in_time) return null
+    const h = Math.round(netHours(s.in_time, s.out_time) * 100) / 100
+    return (s.outlet_id ? (outlets.find(o => o.id === s.outlet_id)?.name || '?') : '?') + (h > 0 ? '@' + h + 'H' : '') }
+  const used = employees.filter(e => { for (let d = 1; d <= n; d++) if (val(shifts[e.id + '|' + d])) return true; return false }) // people with nothing all month are left out
+  const weeks = []
+  for (let start = 1 - first; start <= n; start += 7) { const dates = [], days = [], cells = used.map(() => [])
+    for (let i = 0; i < 7; i++) { const d = start + i, ok = d >= 1 && d <= n; dates.push(ok ? d : null); days.push(ok ? DOW[i].toUpperCase() : null); used.forEach((e, k) => cells[k].push(ok ? val(shifts[e.id + '|' + d]) : null)) }
+    weeks.push({ dates, days, cells }) }
+  return { used, weeks }
+}
+async function exportCPRMS({ month, superiorNo, employees, shifts, outlets }) {
+  const buf = await (await fetch('./CPRMS_Template.xlsx')).arrayBuffer()
+  const wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf)
+  const ws = wb.worksheets[0], MAXC = 10
+  const grab = r => { const row = ws.getRow(r), o = []; for (let c = 1; c <= MAXC; c++) o.push(JSON.parse(JSON.stringify(row.getCell(c).style))); return { o, h: row.height } }
+  const sDate = grab(22), sDay = grab(23), sEmp = grab(25)              // clean example rows of the template = the styles to copy
+  const { used, weeks } = cprmsLayout(month, employees, shifts, outlets)
+  ws.spliceRows(4, Math.max(ws.rowCount - 3, 1))                          // keep only the title/first header rows, rebuild the rest
+  ws.name = `Rx Roster ${MONS[+month.slice(5) - 1]} ${month.slice(0, 4)}`
+  ws.getCell('D1').value = superiorNo || null; ws.getCell('E1').value = month
+  for (let c = 4; c <= MAXC; c++) ws.getColumn(c).width = Math.max(ws.getColumn(c).width || 0, 14)
+  const put = (r, st, vals) => { const row = ws.getRow(r); row.height = st.h; for (let c = 1; c <= MAXC; c++) { const cell = row.getCell(c); cell.style = JSON.parse(JSON.stringify(st.o[c - 1])); cell.value = vals[c - 1] ?? null } }
+  let r = 4
+  weeks.forEach((w, k) => {
+    if (k === 0) { put(2, sDate, [null, null, 'Date', ...w.dates]); put(3, sDay, ['AM ID', 'PHARMACIST ID', 'Day', ...w.days]) }
+    else { put(r, sDate, [null, null, 'Date', ...w.dates]); put(r + 1, sDay, ['AM ID', 'PHARMACIST ID', 'Day', ...w.days]); r += 2 }
+    used.forEach((e, i) => { put(r, sEmp, [null, e.emp_no, e.name, ...w.cells[i]]); r++ }) })
+  const out = await wb.xlsx.writeBuffer(), a = document.createElement('a')
+  a.href = URL.createObjectURL(new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })); a.download = `CPRMS_${month}.xlsx`; a.click()
+}
+const keyMap = (rows, f) => Object.fromEntries((rows || []).map(r => [r.employee_id + '|' + r.day, f(r)]))
+
+function DayEditor({ title, note, init, codes, outlets, needReason, onSave, onClose }) {
+  const [v, setV] = useState({ outlet_id: init?.outlet_id || '', in_time: init?.in_time || '', out_time: init?.out_time || '', code: init?.code || '', site_id: init?.site_id || '' })
+  const [reason, setReason] = useState(''); const [err, setErr] = useState('')
+  const set = k => e => setV({ ...v, [k]: e.target.value })
+  const pick = e => { const o = outlets.find(x => x.id === e.target.value); setV({ ...v, outlet_id: e.target.value, code: '', in_time: o?.in_time || '', out_time: o?.out_time || '', site_id: o?.site_id || '' }) }
+  const save = async () => {
+    if (!v.code && (v.in_time || v.out_time) && !(TIME.test(v.in_time) && TIME.test(v.out_time))) return setErr('Times must be 4 digits, e.g. 0900 and 2130')
+    if (needReason && !reason.trim()) return setErr('A reason is required')
+    const val = v.code ? { outlet_id: null, in_time: null, out_time: null, code: v.code, site_id: null }
+      : { outlet_id: v.outlet_id || null, in_time: v.in_time || null, out_time: v.out_time || null, code: null, site_id: v.site_id || null }
+    try { await onSave(val, reason) } catch (e) { setErr(e.message) }
+  }
+  return (<div className="modal"><div>
+    <b>{title}</b>
+    {note && <div className="alert">{note}</div>}
+    <label>Outlet <select value={v.outlet_id} onChange={pick} disabled={!!v.code}><option value="">—</option>{outlets.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label>
+    <label>Or leave / off code <select value={v.code} onChange={e => setV({ ...v, code: e.target.value, outlet_id: e.target.value ? '' : v.outlet_id })}><option value="">—</option>
+      {codes.map(c => <option key={c.code} value={c.code}>{c.code} – {c.description}</option>)}</select></label>
+    {!v.code && <>
+      <label>In <input value={v.in_time} onChange={set('in_time')} placeholder="0900" maxLength={4} /></label>
+      <label>Out <input value={v.out_time} onChange={set('out_time')} placeholder="2130" maxLength={4} /></label>
+      <label>Site ID <input value={v.site_id} onChange={set('site_id')} /></label></>}
+    {needReason && <label>Reason for change <input value={reason} onChange={e => setReason(e.target.value)} /></label>}
+    <small>Choose nothing to clear the day.</small>
+    {err && <div className="err">{err}</div>}
+    <div><button className="btn" onClick={save}>{needReason ? 'Submit request' : 'Save'}</button> <button className="btn alt" onClick={onClose}>Cancel</button></div>
+  </div></div>)
+}
+
+const MonthBar = ({ month, setMonth, children }) => (
+  <div className="card"><input type="month" value={month} onChange={e => e.target.value && setMonth(e.target.value)} /> {children}</div>)
+
+function MySchedule({ me, codes, outlets }) {
+  const [month, setMonth] = useState(ym()); const [confirmed, setConfirmed] = useState(false); const [marks, setMarks] = useState({})
+  const [shifts, setShifts] = useState({}); const [reqs, setReqs] = useState([]); const [tool, setTool] = useState('H'); const [edit, setEdit] = useState(null); const [team, setTeam] = useState([])
+  const load = useCallback(async () => {
+    const { data: m } = await sb.from('sched_months').select('status').eq('month', month).eq('team_id', me.team_id).maybeSingle(); setConfirmed(m?.status === 'confirmed')
+    const { data: q } = await sb.from('sched_requests').select('*').eq('month', month).eq('employee_id', me.id); setMarks(Object.fromEntries((q || []).map(r => [r.day, r])))
+    const { data: s } = await sb.from('sched_shifts').select('*').eq('month', month).eq('employee_id', me.id); setShifts(Object.fromEntries((s || []).map(r => [r.day, r])))
+    const { data: r } = await sb.from('sched_change_requests').select('*').eq('month', month).or(`employee_id.eq.${me.id},requested_by.eq.${me.id}`).order('requested_at', { ascending: false }); setReqs(r || [])
+    const { data: t } = await sb.from('sched_team').select('*'); setTeam(t || [])
+  }, [month, me.id])
+  useEffect(() => { load() }, [load])
+  const nm = id => (id === me.id ? 'me' : team.find(t => t.id === id)?.name || '?')
+  const mark = async d => {
+    const del = tool === 'clear' || marks[d]?.kind === tool
+    const { error } = del ? await sb.from('sched_requests').delete().match({ month, employee_id: me.id, day: d })
+      : await sb.from('sched_requests').upsert({ month, employee_id: me.id, day: d, kind: tool })
+    if (error) alert(error.message); load()
+  }
+  const change = async (day, val, reason) => { const { error } = await sb.rpc('sched_request_change', { p_month: month, p_day: day, p_new: val, p_reason: reason }); if (error) throw error; setEdit(null); load() }
+  const days = Array.from({ length: dim(month) }, (_, i) => i + 1)
+  return (<>
+    <MonthBar month={month} setMonth={setMonth}>
+      <span className={'tag ' + (confirmed ? 'approved' : 'pending')}>{confirmed ? 'Schedule confirmed – changes need approval' : 'Not published yet – mark your dates below'}</span>
+    </MonthBar>
+    {!confirmed && <div className="card">Pick a type, then click the dates: {[['H', 'Hard off (cannot work)'], ['o', 'Prefer off'], ['w', 'Prefer to work'], ['clear', 'Clear']].map(([k, l]) =>
+      <button key={k} className={'btn ' + (tool === k ? '' : 'alt')} onClick={() => setTool(k)} style={{ marginRight: 6 }}>{l}</button>)}<br /><small>The time you marked a date is recorded; earlier requests get priority. See everyone's dates in the Team view tab.</small></div>}
+    <div className="days">{DOW.map((n, i) => <b key={n} className={i >= 5 ? 'wk' : ''} style={{ textAlign: 'center' }}>{n}</b>)}
+      {Array.from({ length: dowOf(month, 1) }, (_, i) => <div key={'b' + i} />)}
+      {days.map(d => { const we = dowOf(month, d) >= 5; return confirmed
+        ? <div key={d} className={'day' + (shifts[d]?.code ? ' lv' : '') + (we ? ' we' : '')} onClick={() => setEdit(d)}><small>{d}</small><div>{showV(shifts[d], outlets)}</div><OddT s={shifts[d]} outlets={outlets} /></div>
+        : <div key={d} className={'day mk-' + (marks[d]?.kind || '') + (we ? ' we' : '')} onClick={() => mark(d)}><small>{d}</small><div>{MARK[marks[d]?.kind] || ''}</div>{marks[d] && <small className="mt" style={{ fontSize: 10 }}>marked {fmtDT(marks[d].marked_at)}</small>}</div> })}</div>
+    {edit && <DayEditor title={`Request change: ${edit}/${month}`} init={shifts[edit]} codes={codes} outlets={outlets} needReason onSave={(v, r) => change(edit, v, r)} onClose={() => setEdit(null)} />}
+    {(() => { const sc = makeScheduler({ month, set: { maxRun: 4, hrs: 0 }, staff: [], outlets: [], req: {}, prev: {} }); const D = sc.days(), W = sc.weeks(D)
+      const wk = W.map(w => { const r = w.idx.map(i => shifts[D[i].d]).filter(isShift); return { n: r.length, h: r.reduce((a, x) => a + netHours(x.in_time, x.out_time), 0), full: w.full } })
+      const low = me.role === 'locum' ? [] : wk.map((x, i) => (x.full && x.h < MIN_WEEK_H ? i : -1)).filter(i => i >= 0)
+      return <div className="card scroll" style={{ marginTop: 14 }}><b>My work hours</b> <small>(weeks run Mon–Sun · net of breaks: over 5h = 30 min, over 10h = 1 h · leave days count 0)</small>
+        {!confirmed ? <div><small>Your hours appear here once the schedule is confirmed.</small></div> : <>
+          {low.length > 0 && <div className="alert">⚠ {low.length} full week(s) under {MIN_WEEK_H}h: {low.map(i => `Week ${i + 1}`).join(', ')}</div>}
+          <table><thead><tr>{W.map((w, i) => <th key={i}>Week {i + 1}<br /><small>{D[w.idx[0]].d}{w.idx.length > 1 ? '–' + D[w.idx[w.idx.length - 1]].d : ''} {MONS[+month.slice(5) - 1]}{w.full ? '' : ' (partial)'}</small></th>)}<th>Month total</th></tr></thead>
+            <tbody><tr>{wk.map((x, i) => <td key={i} style={low.includes(i) ? { background: '#f4b6b1', fontWeight: 'bold' } : {}}>{fmtH(x.h)} <small>({x.n})</small></td>)}<td><b>{fmtH(wk.reduce((a, x) => a + x.h, 0))}</b> <small>({wk.reduce((a, x) => a + x.n, 0)})</small></td></tr></tbody></table></>}</div> })()}
+    <div className="card scroll" style={{ marginTop: 14 }}><b>My change requests</b>
+      <table><tbody>{reqs.map(r => <tr key={r.id}><td>{r.day}{r.employee_id !== me.id && <><br /><small>for {nm(r.employee_id)}</small></>}{r.requested_by && r.requested_by !== r.employee_id && <><br /><span className="tag bd">on behalf by {nm(r.requested_by)}</span></>}</td><td>{showV(r.old_value, outlets) || '—'} → {showV(r.new_value, outlets) || 'cleared'}</td><td>{r.reason}</td>
+        <td><span className={'tag ' + r.status}>{r.status}</span>{r.backdated && <span className="tag bd">back-dated</span>}</td><td>{r.decision_note}</td></tr>)}</tbody></table></div>
+  </>)
+}
+
+function TeamView({ me, codes, outlets }) {
+  const [month, setMonth] = useState(ym()); const [team, setTeam] = useState([]); const [shifts, setShifts] = useState({}); const [marks, setMarks] = useState({})
+  const [confirmed, setConfirmed] = useState(false); const [edit, setEdit] = useState(null); const [sent, setSent] = useState(''); const [markRows, setMarkRows] = useState([])
+  const load = useCallback(async () => {
+    const { data: t } = await sb.from('sched_team').select('*').order('sort_order'); setTeam(t || [])
+    const { data: m } = await sb.from('sched_months').select('status').eq('month', month).eq('team_id', me.team_id).maybeSingle(); setConfirmed(m?.status === 'confirmed')
+    const { data: q } = await sb.from('sched_requests').select('*').eq('month', month); setMarks(keyMap(q, r => r.kind)); setMarkRows(q || [])
+    const { data: s } = await sb.from('sched_shifts').select('*').eq('month', month); setShifts(keyMap(s, r => r))
+  }, [month])
+  useEffect(() => { load() }, [load])
+  const send = async (v, reason) => { const { error } = await sb.rpc('sched_request_change', { p_month: month, p_day: edit.d, p_new: v, p_reason: reason, p_employee: edit.e.id }); if (error) throw error
+    setEdit(null); setSent('Request sent to your superior for approval.'); load() }
+  const days = Array.from({ length: dim(month) }, (_, i) => i + 1)
+  const BG = { H: '#f4b6b1', o: '#ffe08a', w: '#c6efce' }; const mr = Object.fromEntries(markRows.map(r => [r.employee_id + '|' + r.day, r]))
+  return (<>
+    <MonthBar month={month} setMonth={setMonth}>
+      <span className={'tag ' + (confirmed ? 'approved' : 'pending')}>{confirmed ? 'Confirmed – click a cell to request a change (e.g. a swap)' : 'Not published yet – showing everyone\'s marked dates only'}</span>
+      {sent && <span className="tag approved" style={{ marginLeft: 8 }}>{sent}</span>}
+    </MonthBar>
+    <div className="card scroll"><table><thead><tr><th className="sticky">Name</th>{days.map(d => { const dw = dowOf(month, d); return <th key={d} className={dw >= 5 ? 'we' : ''} style={dw === 0 ? { borderLeft: '3px solid #1f4e79' } : {}}>{d}<br /><small>{DOW[dw]}</small></th> })}</tr></thead>
+      <tbody>{team.map(e => <tr key={e.id}><td className="sticky">{e.id === me.id ? <b>{e.name} (me)</b> : e.name}</td>{days.map(d => { const k = e.id + '|' + d, sh = shifts[k], m = marks[k], dw = dowOf(month, d)
+        const st = { ...(dw === 0 ? { borderLeft: '3px solid #1f4e79' } : {}), ...(dw >= 5 ? { boxShadow: 'inset 0 0 0 2px #f5a04a' } : {}),
+          ...(sh?.outlet_id ? { background: `hsl(${hue(outlets, sh.outlet_id)},70%,85%)` } : sh?.code ? { background: '#c6efce' } : m ? { background: BG[m] } : dw >= 5 ? { background: '#fff1e0' } : {}) }
+        return <td key={d} className={confirmed ? 'c' : ''} style={st} title={m ? `${MARK[m]} – marked ${fmtDT(mr[k]?.marked_at)}` : ''} onClick={() => confirmed && setEdit({ e, d })}>{confirmed ? <>{showV(sh, outlets)}<OddT s={sh} outlets={outlets} /></> : (m || '')}</td> })}</tr>)}</tbody></table>
+      <small>H = hard off, o = prefer off, w = prefer work. Orange = weekend, blue line = Monday.</small></div>
+    <MarkList rows={markRows} month={month} nameOf={id => team.find(t => t.id === id)?.name || '?'} meId={me.id} />
+    {edit && <DayEditor title={`${edit.e.id === me.id ? 'My' : edit.e.name + '’s'} shift – ${edit.d}/${month}`} init={shifts[edit.e.id + '|' + edit.d]} codes={codes} outlets={outlets} needReason
+      note={edit.e.id === me.id ? null : `This will be sent to the superior as a change made on behalf of ${edit.e.name} by you. It only applies once approved.`} onSave={send} onClose={() => setEdit(null)} />}
+  </>)
+}
+
+function Staff({ me, codes, outlets, teamId, team }) {
+  const [month, setMonth] = useState(ym()); const [all, setAll] = useState([]); const [shifts, setShifts] = useState({}); const [marks, setMarks] = useState({})
+  const [changes, setChanges] = useState([]); const [confirmed, setConfirmed] = useState(false); const [tool, setTool] = useState('shift'); const [maxRun, setMaxRun] = useState(4)
+  const [edit, setEdit] = useState(null); const [notes, setNotes] = useState({}); const [busy, setBusy] = useState(false)
+  const [hf, setHf] = useState({ emp: '', status: '', behalf: false, q: '' }); const [allMonths, setAllMonths] = useState(false); const [markRows, setMarkRows] = useState([])
+  const load = useCallback(async () => {
+    const { data: e } = await sb.from('sched_employees').select('*').eq('team_id', teamId).order('sort_order').order('emp_no'); setAll(e || []); const ids = new Set((e || []).map(x => x.id))
+    const { data: s } = await sb.from('sched_shifts').select('*').eq('month', month); setShifts(keyMap((s || []).filter(r => ids.has(r.employee_id)), r => r))
+    const { data: q } = await sb.from('sched_requests').select('*').eq('month', month); const qt = (q || []).filter(r => ids.has(r.employee_id)); setMarks(keyMap(qt, r => r.kind)); setMarkRows(qt)
+    let cq = sb.from('sched_change_requests').select('*'); if (!allMonths) cq = cq.eq('month', month)
+    const { data: c } = await cq.order('requested_at', { ascending: false }); setChanges((c || []).filter(r => ids.has(r.employee_id)))
+    const { data: m } = await sb.from('sched_months').select('status').eq('month', month).eq('team_id', teamId).maybeSingle(); setConfirmed(m?.status === 'confirmed')
+  }, [month, allMonths, teamId])
+  useEffect(() => { load() }, [load])
+  const emps = all.filter(e => e.active && e.in_schedule)
+  const name = id => all.find(e => e.id === id)?.name || '?'
+  const mrow = Object.fromEntries(markRows.map(r => [r.employee_id + '|' + r.day, r]))
+  const prev = Object.fromEntries(Object.entries(shifts).filter(([, s]) => s.outlet_id).map(([k, s]) => [k, s.outlet_id]))
+  const fixed = {}; emps.forEach(e => (e.off_days || []).forEach(dw => { for (let d = 1; d <= dim(month); d++) if (dowOf(month, d) === dw) fixed[e.id + '|' + d] = 'H' }))
+  const reqAll = { ...fixed, ...marks } // fixed weekday-offs act as hard offs; explicit marks (e.g. Lock) win
+  const ctx = { month, set: { maxRun, hrs: 0 }, staff: emps.map(e => ({ id: e.id, name: e.name, outlet_ids: e.outlet_ids, part: e.role === 'locum' })), outlets, req: reqAll, prev }
+  const sc = makeScheduler(ctx); const D = sc.days(), W = sc.weeks(D), V = sc.validate(prev, reqAll, D, W)
+  const cnt = l => V.I.filter(i => i.l === l).length
+  const lowH = [] // full weeks under the minimum hours (partial weeks are ignored)
+  emps.forEach(e => W.forEach((w, i) => { if (!w.full) return
+    const h = w.idx.map(x => shifts[e.id + '|' + D[x].d]).filter(isShift).reduce((a, x) => a + netHours(x.in_time, x.out_time), 0)
+    if (e.role !== 'locum' && h < MIN_WEEK_H) lowH.push(`${e.name}: Week ${i + 1} (${D[w.idx[0]].d}–${D[w.idx[6]].d} ${MONS[+month.slice(5) - 1]}) has ${fmtH(h)}, under ${MIN_WEEK_H}h`) }))
+  const alw = e => { const a = (e.outlet_ids || []).filter(id => outlets.some(o => o.id === id)); return a.length ? a : outlets.map(o => o.id) }
+  const outletRow = (e, d, oid) => { const o = outlets.find(x => x.id === oid); return { month, employee_id: e.id, day: d, outlet_id: oid, in_time: o?.in_time || null, out_time: o?.out_time || null, site_id: o?.site_id || null, code: null } }
+  const nextFor = (e, d, cur) => { const al = alw(e); if (cur) return al[al.indexOf(cur) + 1]
+    const used = new Set(emps.map(q => shifts[q.id + '|' + d]?.outlet_id).filter(Boolean)); return al.find(id => !used.has(id)) || al[0] }
+
+  const generate = async () => {
+    if (!outlets.length || !emps.length) return alert('Add outlets and employees (with "In schedule" = true) first.')
+    if (Object.keys(shifts).length && !confirm('Replace the current draft? Locked (L) shifts and all locum shifts are kept.')) return
+    setBusy(true)
+    const loc = new Set(emps.filter(e => e.role === 'locum').map(e => e.id)); const lock = {}
+    Object.keys(prev).forEach(k => { if (loc.has(k.split('|')[0])) lock[k] = 'L' }) // locum shifts stay exactly where you put them
+    const best = makeScheduler({ ...ctx, req: { ...reqAll, ...lock } }).gen()
+    const rows = Object.entries(best).filter(([k]) => !loc.has(k.split('|')[0])).map(([k, oid]) => { const [id, d] = k.split('|'); return outletRow({ id }, +d, oid) })
+    const regIds = emps.filter(e => e.role !== 'locum').map(e => e.id)
+    let dq = sb.from('sched_shifts').delete().eq('month', month).in('employee_id', regIds.length ? regIds : ['00000000-0000-0000-0000-000000000000']) // this team's regular staff only
+    let r = await dq; if (r.error) alert(r.error.message)
+    if (rows.length) { r = await sb.from('sched_shifts').insert(rows); if (r.error) alert(r.error.message) }
+    setBusy(false); load()
+  }
+  const click = async (e, d) => {
+    const k = e.id + '|' + d, cur = shifts[k]; let r
+    const delShift = () => sb.from('sched_shifts').delete().match({ month, employee_id: e.id, day: d })
+    const delMark = () => sb.from('sched_requests').delete().match({ month, employee_id: e.id, day: d })
+    if (tool === 'shift') { const n = nextFor(e, d, cur?.outlet_id); r = n ? await sb.from('sched_shifts').upsert(outletRow(e, d, n)) : await delShift() }
+    else if (tool === 'off') r = await delShift()
+    else if (tool === 'code') return setEdit({ e, d })
+    else if (tool === 'clear') r = await delMark()
+    else if (marks[k] === tool) r = await delMark()
+    else {
+      r = await sb.from('sched_requests').upsert({ month, employee_id: e.id, day: d, kind: tool })
+      if (!r.error && tool === 'H' && cur) await delShift()
+      if (!r.error && tool === 'L' && !cur?.outlet_id) { const n = nextFor(e, d, null); if (n) await sb.from('sched_shifts').upsert(outletRow(e, d, n)) }
+    }
+    if (r?.error) alert(r.error.message); load()
+  }
+  const saveEdit = async v => {
+    const { e, d } = edit; const empty = !v.outlet_id && !v.code && !v.in_time
+    const r = empty ? await sb.from('sched_shifts').delete().match({ month, employee_id: e.id, day: d }) : await sb.from('sched_shifts').upsert({ month, employee_id: e.id, day: d, ...v })
+    if (r.error) throw r.error; setEdit(null); load()
+  }
+  const setStatus = async s => {
+    if (s === 'confirmed' && !confirm(`Confirm ${month}? ${cnt('h')} hard issue(s), ${cnt('w')} warning(s), ${lowH.length} week(s) under ${MIN_WEEK_H}h. Employees will see it and must request approval to change it.`)) return
+    const { error } = await sb.rpc('sched_set_month', { p_month: month, p_team: teamId, p_status: s }); if (error) alert(error.message); load()
+  }
+  const download = async () => { // weeks running into next month: use next month's schedule only if it is out (confirmed)
+    const nm = nextYM(month); const { data: st } = await sb.from('sched_months').select('status').eq('month', nm).eq('team_id', teamId).maybeSingle(); const nextOut = st?.status === 'confirmed'
+    let nextShifts = {}; if (nextOut) { const { data } = await sb.from('sched_shifts').select('*').eq('month', nm); const tids = new Set(all.map(x => x.id)); nextShifts = keyMap((data || []).filter(r => tids.has(r.employee_id)), r => r) }
+    await exportExcel({ month, location: team?.location || LOCATION, employees: emps, shifts, nextShifts, nextOut }) }
+  const downloadCprms = async () => { // outlet names come from ALL of the team's outlets (also removed ones)
+    const { data: ao } = await sb.from('sched_outlets').select('id,name').eq('team_id', teamId)
+    const sup = all.find(e => e.role === 'superior' && e.active)
+    if (!sup && !confirm('This team has no superior set, so the "Superior\'s Emp No" cell will be blank. Download anyway?')) return
+    await exportCPRMS({ month, superiorNo: sup?.emp_no || '', employees: emps, shifts, outlets: ao || outlets }) }
+  const decide = async (id, ok) => { const { error } = await sb.rpc('sched_decide_change', { p_id: id, p_approve: ok, p_note: notes[id] || null }); if (error) alert(error.message); load() }
+  const pending = changes.filter(r => r.status === 'pending'), history = changes.filter(r => r.status !== 'pending')
+  const shown = history.filter(r => (!hf.emp || r.employee_id === hf.emp) && (!hf.status || r.status === hf.status) && (!hf.behalf || (r.requested_by && r.requested_by !== r.employee_id))
+    && (!hf.q || ((r.reason || '') + ' ' + (r.decision_note || '')).toLowerCase().includes(hf.q.toLowerCase())))
+  const delHist = async ids => { if (!ids.length || !confirm(`Permanently delete ${ids.length} history record(s)? The schedule itself is not changed.`)) return
+    const { error } = await sb.from('sched_change_requests').delete().in('id', ids); if (error) alert(error.message); load() }
+  const days = Array.from({ length: dim(month) }, (_, i) => i + 1)
+  const tools = [['shift', 'Click = assign / change outlet'], ['off', 'Remove shift'], ['code', 'Edit / leave code'], ['L', 'Lock'], ['H', 'Hard off'], ['o', 'Prefer off'], ['w', 'Prefer work'], ['clear', 'Clear mark']]
+  return (<>
+    <MonthBar month={month} setMonth={setMonth}>
+      <span className={'tag ' + (confirmed ? 'approved' : 'pending')}>{confirmed ? 'Confirmed' : 'Draft (employees cannot see it)'}</span>{' '}
+      {!confirmed && <>Max days in a row <input type="number" min="2" max="7" value={maxRun} onChange={e => setMaxRun(+e.target.value || 4)} style={{ width: 50 }} />{' '}
+        <button className="btn" disabled={busy} onClick={generate}>{busy ? 'Generating…' : 'Generate draft'}</button>{' '}</>}
+      {confirmed ? <button className="btn alt" onClick={() => setStatus('collecting')}>Reopen as draft</button> : <button className="btn" onClick={() => setStatus('confirmed')}>Confirm month</button>}{' '}
+      <button className="btn" disabled={pending.some(r => r.month === month)} onClick={download}>Download for Rymnet</button>{' '}
+      <button className="btn" disabled={pending.some(r => r.month === month)} onClick={downloadCprms}>Download for CPRMS</button>{' '}
+      <div><small>Export: blank days become OD, and RD on the last blank day of each Mon–Sun week; other leave codes export as 0800–1700.</small></div>
+      {pending.some(r => r.month === month) && <span className="err">{pending.filter(r => r.month === month).length} change request(s) pending</span>}
+    </MonthBar>
+    <div className="card"><b>Tool:</b> {tools.map(([k, l]) => <button key={k} className={'btn ' + (tool === k ? '' : 'alt')} onClick={() => setTool(k)} style={{ margin: '0 4px 4px 0' }}>{l}</button>)}<br />
+      {outlets.map(o => <span key={o.id} className="tag" style={{ background: `hsl(${hue(outlets, o.id)},70%,85%)`, marginRight: 4 }}>{o.name}</span>)}
+      <span className="tag">{cnt('h')} hard</span> <span className="tag pending">{cnt('w')} warnings</span> <span className="tag">{cnt('s')} soft</span></div>
+    <div className="card scroll"><table><thead><tr><th className="sticky">Name</th>{days.map(d => { const dw = dowOf(month, d); return <th key={d} className={dw >= 5 ? 'we' : ''} style={dw === 0 ? { borderLeft: '3px solid #1f4e79' } : {}}>{d}<br /><small>{DOW[dw]}</small></th> })}</tr></thead>
+      <tbody>{emps.map(e => <tr key={e.id}><td className="sticky">{e.name}{e.role === 'locum' && <span className="tag" style={{ marginLeft: 4 }}>locum</span>}</td>{days.map(d => { const k = e.id + '|' + d, s = shifts[k], m = marks[k], dw = dowOf(month, d), fo = fixed[k] && !m
+        const st = { ...(dw === 0 ? { borderLeft: '3px solid #1f4e79' } : {}), ...(dw >= 5 ? { boxShadow: 'inset 0 0 0 2px #f5a04a' } : {}),
+          ...(s?.outlet_id ? { background: `hsl(${hue(outlets, s.outlet_id)},70%,85%)` } : s?.code ? { background: '#c6efce' } : m === 'H' ? { background: '#f4b6b1' } : fo ? { background: '#d9d9d9' } : dw >= 5 ? { background: '#fff1e0' } : {}) }
+        return <td key={d} className="c" onClick={() => click(e, d)} style={st} title={m ? `${MARK[m]} – marked ${fmtDT(mrow[k]?.marked_at)}` : ''}>{showV(s, outlets) || (fo ? 'OFF' : '')}{m && <sup style={{ color: '#b3261e' }}> {m}</sup>}<OddT s={s} outlets={outlets} /></td> })}</tr>)}</tbody></table>
+      <small>Orange = weekend, blue line = Monday (new week), grey OFF = fixed weekday off. A small time under an outlet = hours differ from that outlet's default.</small></div>
+    <MarkList rows={markRows} month={month} nameOf={name} meId={me.id} />
+    <div className="card scroll"><b>Work hours</b> <small>(weeks run Mon–Sun · net hours = In to Out minus break: over 5h = 30 min, over 10h = 1 h · leave days count 0 · red = full week under {MIN_WEEK_H}h, amber = shift count differs from the weekly standard · locums are exempt from both)</small>
+      {lowH.length > 0 ? <div className="alert"><b>⚠ {lowH.length} full week(s) under {MIN_WEEK_H}h</b> <small>(partial weeks are ignored)</small><ul style={{ margin: '4px 0', maxHeight: 160, overflow: 'auto' }}>{lowH.map((m, n) => <li key={n}>{m}</li>)}</ul></div>
+        : emps.length > 0 && Object.keys(shifts).length > 0 && <div className="tag approved">All full weeks reach {MIN_WEEK_H}h</div>}
+      {Object.values(shifts).some(x => isShift(x) && !netHours(x.in_time, x.out_time)) && <div className="err">Some shifts have no valid In/Out times and count as 0h. Set times on the Outlets tab, or edit the cell.</div>}
+      <table><thead><tr><th>Name</th>{W.map((w, i) => <th key={i}>Week {i + 1}<br /><small>{D[w.idx[0]].d}{w.idx.length > 1 ? '–' + D[w.idx[w.idx.length - 1]].d : ''} {MONS[+month.slice(5) - 1]}{w.full ? '' : ' (partial)'}</small></th>)}<th>Month total</th></tr></thead>
+        <tbody>{emps.map(e => { const wk = W.map(w => { const r = w.idx.map(i => shifts[e.id + '|' + D[i].d]).filter(isShift); return { n: r.length, h: r.reduce((a, x) => a + netHours(x.in_time, x.out_time), 0) } })
+          const w_ = (i, x, e) => (e.role === 'locum' ? {} : W[i].full && x.h < MIN_WEEK_H ? { background: '#f4b6b1', fontWeight: 'bold' } : x.n !== W[i].T ? { background: '#fff3cd' } : {})
+          const tn = wk.reduce((a, x) => a + x.n, 0), th = wk.reduce((a, x) => a + x.h, 0)
+          return <tr key={e.id}><td>{e.name}{e.role === 'locum' && <span className="tag" style={{ marginLeft: 4 }}>locum</span>}</td>{wk.map((x, i) => <td key={i} title={`Standard: ${W[i].T} shift(s)`} style={w_(i, x, e)}>{fmtH(x.h)} <small>({x.n})</small></td>)}<td><b>{fmtH(th)}</b> <small>({tn})</small></td></tr> })}
+          <tr><th>All staff</th>{W.map((w, i) => { const r = emps.flatMap(e => w.idx.map(x => shifts[e.id + '|' + D[x].d]).filter(isShift)); return <th key={i}>{fmtH(r.reduce((a, x) => a + netHours(x.in_time, x.out_time), 0))} <small>({r.length})</small></th> })}
+            <th>{fmtH(Object.values(shifts).filter(x => isShift(x) && emps.some(e => e.id === x.employee_id)).reduce((a, x) => a + netHours(x.in_time, x.out_time), 0))}</th></tr></tbody></table></div>
+    {V.I.length > 0 && <div className="card"><b>Issues to review</b><ul style={{ margin: '6px 0', maxHeight: 180, overflow: 'auto' }}>{V.I.filter(i => i.l !== 's').slice(0, 60).map((i, n) => <li key={n}>{i.l === 'h' ? '🔴 ' : '🟠 '}{i.msg}</li>)}</ul></div>}
+    {edit && <DayEditor title={`${edit.e.name} – ${edit.d}/${month}`} init={shifts[edit.e.id + '|' + edit.d]} codes={codes} outlets={outlets} onSave={saveEdit} onClose={() => setEdit(null)} />}
+    <div className="card scroll"><b>Pending change requests</b>
+      <table><tbody>{pending.map(r => <tr key={r.id} style={r.requested_by && r.requested_by !== r.employee_id ? { background: '#fff3cd' } : {}}><td>{name(r.employee_id)}{r.requested_by && r.requested_by !== r.employee_id && <><br /><span className="tag bd">⚠ ON BEHALF – sent by {name(r.requested_by)}</span></>}</td><td>Day {r.day}</td><td>{showV(r.old_value, outlets) || '—'} → {showV(r.new_value, outlets) || 'cleared'}</td>
+        <td>{r.reason}</td><td>{r.backdated && <span className="tag bd">back-dated</span>}</td>
+        <td><input placeholder="note (optional)" onChange={e => setNotes({ ...notes, [r.id]: e.target.value })} /></td>
+        <td><button className="btn" onClick={() => decide(r.id, true)}>Approve</button>{' '}<button className="btn bad" onClick={() => decide(r.id, false)}>Reject</button></td></tr>)}</tbody></table>
+      {!pending.length && <small>Nothing pending.</small>}</div>
+    <div className="card scroll"><b>History (approved / rejected)</b>
+      <div style={{ margin: '6px 0' }}>
+        <select value={hf.emp} onChange={e => setHf({ ...hf, emp: e.target.value })}><option value="">All employees</option>{all.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select>{' '}
+        <select value={hf.status} onChange={e => setHf({ ...hf, status: e.target.value })}><option value="">Approved + rejected</option><option value="approved">Approved</option><option value="rejected">Rejected</option></select>{' '}
+        <label style={{ display: 'inline' }}><input type="checkbox" checked={hf.behalf} onChange={e => setHf({ ...hf, behalf: e.target.checked })} /> on-behalf only</label>{' '}
+        <input placeholder="search reason / note" value={hf.q} onChange={e => setHf({ ...hf, q: e.target.value })} />{' '}
+        <label style={{ display: 'inline' }}><input type="checkbox" checked={allMonths} onChange={e => setAllMonths(e.target.checked)} /> all months</label>{' '}
+        {me.role === 'admin' && <button className="btn bad sm" disabled={!shown.length} onClick={() => delHist(shown.map(r => r.id))}>Delete all shown ({shown.length})</button>}</div>
+      <table><thead><tr>{allMonths && <th>Month</th>}<th>Employee</th><th>Day</th><th>Change</th><th>Reason</th><th>Result</th><th>By</th><th>When</th><th>Note</th>{me.role === 'admin' && <th />}</tr></thead>
+        <tbody>{shown.map(r => <tr key={r.id}>{allMonths && <td>{r.month}</td>}<td>{name(r.employee_id)}{r.requested_by && r.requested_by !== r.employee_id && <><br /><span className="tag bd">on behalf – sent by {name(r.requested_by)}</span></>}</td><td>{r.day}</td><td>{showV(r.old_value, outlets) || '—'} → {showV(r.new_value, outlets) || 'cleared'}</td><td>{r.reason}</td>
+          <td><span className={'tag ' + r.status}>{r.status}</span></td><td>{r.decided_by}</td><td>{r.decided_at ? new Date(r.decided_at).toLocaleString() : ''}</td><td>{r.decision_note}</td>
+          {me.role === 'admin' && <td><button className="btn bad sm" onClick={() => delHist([r.id])}>Delete</button></td>}</tr>)}</tbody></table>
+      {!shown.length && <small>No matching records.</small>}
+      {me.role === 'admin' && <div><small>Deleting removes the record only; the schedule change it caused stays.</small></div>}</div>
+  </>)
+}
+
+// ---------- Batch upload (Excel .xlsx or .csv) ----------
+const TEMPLATES = {
+  outlets: { sheet: 'Outlets', cols: ['name', 'site_id', 'in_time', 'out_time', 'optional_days'],
+    example: [['Example Outlet A', '1183', '0900', '2130', 'Wed'], ['Example Outlet B', '1277', '1000', '2200', '']],
+    notes: ['Delete the two example rows before uploading your own.', 'name: required. An existing outlet with the same name is UPDATED, otherwise a new one is added.', 'site_id: the SITE ID printed on the schedule template.',
+      'in_time / out_time: 4 digits, 24-hour, e.g. 0900 and 2130.', 'optional_days: weekdays this outlet may be left empty, separated by ; e.g. Wed or Wed;Sat. Leave blank if none.'] },
+  employees: { sheet: 'Employees', cols: ['emp_no', 'name', 'dept', 'position', 'email', 'role', 'in_schedule', 'off_days', 'outlets'],
+    example: [['EX001', 'Example Person', 'RSO-Branch', 'BM', 'example.person@company.com', 'employee', 'true', 'Wed', 'Example Outlet A;Example Outlet B'], ['EX002', 'Example Locum', 'RSO-Locum', 'LCM', '', 'locum', 'true', '', '']],
+    notes: ['Upload Outlets first, then Employees. Delete the two example rows before uploading your own.', 'emp_no: required. An existing employee with the same emp_no is UPDATED (values in the file replace the old ones), otherwise a new one is added.', 'name: required.',
+      'email: the work email used to sign in (also create the login in Supabase Authentication). Optional.', 'role: employee, locum, superior or admin (blank = employee).', 'in_schedule: true or false (blank = true).',
+      'off_days: weekdays this person never works, separated by ; e.g. Wed;Fri.', 'outlets: outlet names EXACTLY as in the Outlets tab, separated by ;. Blank = may work any outlet.'] } }
+const cellText = v => (v == null ? '' : typeof v === 'object' ? (v.text ? String(v.text) : v.result != null ? String(v.result) : v.richText ? v.richText.map(t => t.text).join('') : '') : String(v)).trim()
+const parseCSV = txt => { const rows = []; let r = [], c = '', q = false; txt = txt.replace(/^\uFEFF/, '')
+  for (let i = 0; i < txt.length; i++) { const ch = txt[i]
+    if (q) { if (ch === '"') { if (txt[i + 1] === '"') { c += '"'; i++ } else q = false } else c += ch }
+    else if (ch === '"') q = true; else if (ch === ',') { r.push(c); c = '' }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && txt[i + 1] === '\n') i++; r.push(c); rows.push(r); r = []; c = '' } else c += ch }
+  if (c !== '' || r.length) { r.push(c); rows.push(r) } return rows }
+async function readRows(file) {
+  let raw = []
+  if (/\.csv$/i.test(file.name)) raw = parseCSV(await file.text())
+  else { const wb = new ExcelJS.Workbook(); await wb.xlsx.load(await file.arrayBuffer()); const ws = wb.worksheets[0]; ws.eachRow({ includeEmpty: false }, row => raw.push(row.values.slice(1).map(cellText))) }
+  const head = (raw[0] || []).map(h => cellText(h).toLowerCase())
+  return raw.slice(1).filter(r => r.some(c => cellText(c))).map((r, i) => ({ line: i + 2, ...Object.fromEntries(head.map((h, k) => [h, cellText(r[k])])) }))
+}
+async function downloadTemplate(kind) {
+  const t = TEMPLATES[kind], wb = new ExcelJS.Workbook(), ws = wb.addWorksheet(t.sheet)
+  ws.addRow(t.cols).font = { bold: true }; t.example.forEach(r => ws.addRow(r)); ws.columns.forEach(c => { c.width = 24; c.numFmt = '@' })
+  const n = wb.addWorksheet('Notes'); n.getColumn(1).width = 120; t.notes.forEach(x => n.addRow([x]))
+  const out = await wb.xlsx.writeBuffer(), a = document.createElement('a')
+  a.href = URL.createObjectURL(new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })); a.download = `${kind}_upload_template.xlsx`; a.click()
+}
+const pickDays = (txt, err) => txt.split(/[;,|\/\s]+/).filter(Boolean).map(x => { const i = DOW.findIndex(d => d.toLowerCase() === x.slice(0, 3).toLowerCase()); if (i < 0) err('unknown weekday "' + x + '"'); return i }).filter(i => i >= 0)
+const timeOf = (v, err, label) => { if (!v) return null; const t = /^\d{1,4}$/.test(v) ? v.padStart(4, '0') : v; if (!TIME.test(t)) err(label + ' "' + v + '" must be 4 digits like 0900'); return t }
+async function planOutlets(rows, teamId) {
+  const { data: ex } = await sb.from('sched_outlets').select('id,name,sort_order').eq('team_id', teamId); const errors = [], add = [], upd = [], seen = new Set()
+  let max = Math.max(0, ...(ex || []).map(o => o.sort_order || 0))
+  rows.forEach(r => { const err = m => errors.push(`Row ${r.line}: ${m}`)
+    if (!r.name) return err('name is required'); if (seen.has(r.name.toLowerCase())) return err('duplicate name in file'); seen.add(r.name.toLowerCase())
+    const rec = { name: r.name, site_id: r.site_id || null, in_time: timeOf(r.in_time, err, 'in_time'), out_time: timeOf(r.out_time, err, 'out_time'), optional_days: pickDays(r.optional_days || '', err), team_id: teamId }
+    const m = (ex || []).find(o => o.name.toLowerCase() === r.name.toLowerCase()); if (m) upd.push({ ...rec, id: m.id }); else add.push({ ...rec, sort_order: ++max }) })
+  return { table: 'sched_outlets', add, upd, errors } }
+async function planEmployees(rows, teamId, roles) {
+  const { data: ex } = await sb.from('sched_employees').select('id,emp_no,sort_order'); const { data: ou } = await sb.from('sched_outlets').select('id,name').eq('team_id', teamId)
+  const errors = [], add = [], upd = [], seen = new Set(); let max = Math.max(0, ...(ex || []).map(o => o.sort_order || 0))
+  rows.forEach(r => { const err = m => errors.push(`Row ${r.line}: ${m}`)
+    if (!r.emp_no || !r.name) return err('emp_no and name are required'); if (seen.has(r.emp_no.toLowerCase())) return err('duplicate emp_no in file'); seen.add(r.emp_no.toLowerCase())
+    const role = (r.role || 'employee').toLowerCase(); const okRoles = roles || ['employee', 'locum']; if (!okRoles.includes(role)) err('role must be one of: ' + okRoles.join(', '))
+    const email = (r.email || '').toLowerCase(); if (email && !/^\S+@\S+\.\S+$/.test(email)) err('email looks invalid')
+    const ins = (r.in_schedule || 'true').toLowerCase(); if (!['true', 'false', 'yes', 'no', '1', '0'].includes(ins)) err('in_schedule must be true or false')
+    const outlet_ids = (r.outlets || '').split(';').map(x => x.trim()).filter(Boolean).map(n => { const o = (ou || []).find(q => q.name.toLowerCase() === n.toLowerCase()); if (!o) err('outlet "' + n + '" does not exist (upload outlets first)'); return o?.id }).filter(Boolean)
+    const rec = { emp_no: r.emp_no, name: r.name, dept: r.dept || null, position: r.position || null, email: email || null, role, in_schedule: ['true', 'yes', '1'].includes(ins), off_days: pickDays(r.off_days || '', err), outlet_ids, team_id: teamId }
+    const m = (ex || []).find(o => o.emp_no.toLowerCase() === r.emp_no.toLowerCase()); if (m) upd.push({ ...rec, id: m.id }); else add.push({ ...rec, sort_order: ++max }) })
+  return { table: 'sched_employees', add, upd, errors } }
+function BatchImport({ kind, onDone, teamId, roles }) {
+  const [plan, setPlan] = useState(null); const [busy, setBusy] = useState(false)
+  const pick = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return
+    try { const rows = await readRows(f); setPlan(await (kind === 'outlets' ? planOutlets(rows, teamId) : planEmployees(rows, teamId, roles))) } catch (err) { alert('Could not read the file: ' + err.message) } }
+  const run = async () => { setBusy(true); let r
+    if (plan.add.length) { r = await sb.from(plan.table).insert(plan.add); if (r.error) { setBusy(false); return alert(dbErr(r.error)) } }
+    if (plan.upd.length) { r = await sb.from(plan.table).upsert(plan.upd); if (r.error) { setBusy(false); return alert(dbErr(r.error)) } }
+    setBusy(false); setPlan(null); onDone() }
+  return (<div style={{ background: '#f2f7fc', border: '1px solid #c9d9ea', borderRadius: 6, padding: 8, marginBottom: 8 }}>
+    <b>Batch upload</b> <button className="btn alt sm" onClick={() => downloadTemplate(kind)}>Download template</button> <input type="file" accept=".xlsx,.csv" onChange={pick} />
+    {plan && <div style={{ marginTop: 6 }}>{plan.add.length} new, {plan.upd.length} to update{plan.errors.length > 0 && <span className="err"> · {plan.errors.length} problem(s) – fix the file and upload again:</span>}
+      {plan.errors.length > 0 && <ul style={{ margin: '4px 0', maxHeight: 140, overflow: 'auto', textAlign: 'left' }}>{plan.errors.slice(0, 30).map((m, i) => <li key={i}>{m}</li>)}</ul>}
+      {plan.errors.length === 0 && (plan.add.length + plan.upd.length > 0) && <> <button className="btn sm" disabled={busy} onClick={run}>{busy ? 'Importing…' : 'Import now'}</button></>}{' '}<button className="btn alt sm" onClick={() => setPlan(null)}>Cancel</button></div>}
+  </div>)
+}
+
+// Generic add / edit / remove list used for Employees, Outlets and Leave codes.
+// Drag a header's right edge to resize a column; drag the ⠿ handle to re-order rows (when sortable).
+function Crud({ table, keyF, fields, soft, order, outlets, sortable, batch, teamScoped, teamId, roles, hideRoles, selfId, selfEditable }) {
+  const [rows, setRows] = useState([]); const [nw, setNw] = useState({}); const [dragId, setDragId] = useState(null)
+  const [wd, setWd] = useState(() => { try { return JSON.parse(localStorage.getItem('w_' + table)) || {} } catch (e) { return {} } })
+  const load = useCallback(async () => { let q = sb.from(table).select('*'); if (teamScoped) q = q.eq('team_id', teamId); if (sortable) q = q.order('sort_order'); const { data, error } = await q.order(order); if (error) alert(dbErr(error)); setRows((data || []).filter(r => !hideRoles || !hideRoles.includes(r.role) || r[keyF] === selfId)) }, [table, order, sortable, teamScoped, teamId, hideRoles, selfId])
+  useEffect(() => { load() }, [load])
+  const W = f => wd[f.k] || f.w || 120
+  const drag = (ev, f) => { ev.preventDefault(); const x0 = ev.clientX, w0 = W(f), base = wd; let last = base
+    const mv = e => { last = { ...base, [f.k]: Math.max(50, w0 + e.clientX - x0) }; setWd(last) }
+    const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); try { localStorage.setItem('w_' + table, JSON.stringify(last)) } catch (e) {} }
+    window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up) }
+  const resetW = () => { setWd({}); try { localStorage.removeItem('w_' + table) } catch (e) {} }
+  const drop = async target => { if (dragId == null || dragId === target[keyF]) return setDragId(null)
+    const from = rows.findIndex(r => r[keyF] === dragId), to = rows.findIndex(r => r[keyF] === target[keyF]); const next = [...rows]; const [m] = next.splice(from, 1); next.splice(to, 0, m)
+    const ordered = next.map((r, i) => ({ ...r, sort_order: i + 1 })); setRows(ordered); setDragId(null)
+    const others = ordered.filter(r => r[keyF] !== selfId), mine = selfId ? ordered.find(r => r[keyF] === selfId) : null
+    let { error } = others.length ? await sb.from(table).upsert(others) : {}
+    if (!error && mine) ({ error } = await sb.from(table).update({ sort_order: mine.sort_order }).eq(keyF, selfId))
+    if (error) { alert(dbErr(error)); load() } }
+  const clean = (k, v) => (k === 'email' ? v.trim().toLowerCase() || null : v === '' ? null : v)
+  const upd = async (row, k, v) => { if (clean(k, v) === row[k]) return; const { error } = await sb.from(table).update({ [k]: clean(k, v) }).eq(keyF, row[keyF]); if (error) alert(dbErr(error)); load() }
+  const add = async () => { const rec = Object.fromEntries(fields.filter(f => !f.multi && !f.kv).map(f => [f.k, clean(f.k, nw[f.k] || f.def || '')]))
+    if (sortable) rec.sort_order = Math.max(0, ...rows.map(r => r.sort_order || 0)) + 1
+    if (teamScoped) rec.team_id = teamId
+    const { error } = await sb.from(table).insert(rec); if (error) return alert(dbErr(error)); setNw({}); load() }
+  const del = async row => { if (!confirm('Are you sure?')) return
+    const { error } = soft ? await sb.from(table).update({ active: !row.active }).eq(keyF, row[keyF]) : await sb.from(table).delete().eq(keyF, row[keyF]); if (error) alert(dbErr(error)); load() }
+  const boxes = (items, val, onChange) => <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', textAlign: 'left' }}>{items.map(([v, label]) => <label key={v}><input type="checkbox" checked={(val || []).includes(v)}
+    onChange={e => { const s = new Set(val || []); e.target.checked ? s.add(v) : s.delete(v); onChange([...s].sort()) }} />{label}</label>)}</div>
+  const cell = (f, val, onChange, key) => f.kv ? <select key={key} defaultValue={val ?? ''} onChange={e => onChange(e.target.value)}>{f.kv.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select> : f.multi === 'outlets' ? <div key={key}>{boxes((outlets || []).map(o => [o.id, o.name]), val, onChange)}</div>
+    : f.multi === 'dow' ? <div key={key}>{boxes(DOW.map((n, i) => [i, n]), val, onChange)}</div>
+    : f.opts ? <select key={key} defaultValue={val ?? f.def} onChange={e => onChange(e.target.value)}>{f.opts.map(o => <option key={o}>{o}</option>)}</select>
+    : <input key={key} defaultValue={val ?? ''} placeholder={f.label} onBlur={e => onChange(e.target.value)} />
+  return (<div className="card scroll"><div style={{ marginBottom: 8 }}><small>Drag a column's right edge to resize{sortable ? '; drag ⠿ to re-order rows' : ''}.</small> <button className="btn alt sm" onClick={resetW}>Reset widths</button></div>
+    {batch && <BatchImport kind={batch} onDone={load} teamId={teamId} roles={roles} />}
+    <table className="fx" style={{ tableLayout: 'fixed', width: fields.reduce((a, f) => a + W(f), 0) + 100 + (sortable ? 30 : 0) }}>
+      <colgroup>{sortable && <col style={{ width: 30 }} />}{fields.map(f => <col key={f.k} style={{ width: W(f) }} />)}<col style={{ width: 100 }} /></colgroup>
+      <thead><tr>{sortable && <th />}{fields.map(f => <th key={f.k} style={{ position: 'relative' }}>{f.label}<span className="rz" onMouseDown={e => drag(e, f)} /></th>)}<th /></tr></thead><tbody>
+    {rows.map(r => { const own = !!selfId && r[keyF] === selfId; return <tr key={r[keyF]} onDragOver={e => sortable && e.preventDefault()} onDrop={() => sortable && drop(r)} style={{ opacity: soft && !r.active ? .45 : 1, outline: dragId === r[keyF] ? '2px dashed #1f4e79' : 'none', background: own ? '#eef6ff' : undefined }}>
+      {sortable && <td draggable onDragStart={() => setDragId(r[keyF])} onDragEnd={() => setDragId(null)} style={{ cursor: 'grab', fontSize: 18 }} title="Drag to re-order">⠿</td>}
+      {fields.map(f => <td key={f.k}>{own && !(selfEditable || []).includes(f.k) ? <span style={{ opacity: .75 }} title="Only the admin can change this">{String(r[f.k] ?? '')}</span> : cell(f, r[f.k], v => upd(r, f.k, v), r[keyF] + f.k + r[f.k])}</td>)}
+      <td>{own ? <small>(you)</small> : <button className="btn bad" onClick={() => del(r)}>{soft ? (r.active ? 'Remove' : 'Restore') : 'Delete'}</button>}</td></tr> })}
+    <tr>{sortable && <td />}{fields.map(f => <td key={f.k}>{f.kv ? <small>this team</small> : f.multi ? <small>tick after adding</small> : f.opts ? <select value={nw[f.k] || f.def} onChange={e => setNw({ ...nw, [f.k]: e.target.value })}>{f.opts.map(o => <option key={o}>{o}</option>)}</select>
+      : <input value={nw[f.k] || ''} placeholder={f.label} onChange={e => setNw({ ...nw, [f.k]: e.target.value })} />}</td>)}<td><button className="btn" onClick={add}>Add</button></td></tr>
+  </tbody></table>{soft && <small>"Remove" deactivates (history is kept). "Restore" brings it back.</small>}</div>)
+}
+const EMP_FIELDS = [{ k: 'emp_no', label: 'Emp No', w: 90 }, { k: 'name', label: 'Name', w: 150 }, { k: 'dept', label: 'Dept', w: 160 }, { k: 'position', label: 'Position', w: 90 },
+  { k: 'email', label: 'Login email', w: 230 }, { k: 'role', label: 'Role', opts: ['employee', 'locum', 'superior', 'admin'], def: 'employee', w: 105 },
+  { k: 'in_schedule', label: 'In schedule?', opts: ['true', 'false'], def: 'true', w: 90 },
+  { k: 'off_days', label: 'Always off on (every week)', multi: 'dow', w: 300 }, { k: 'outlet_ids', label: 'Outlets allowed (none ticked = any)', multi: 'outlets', w: 280 }]
+const OUT_FIELDS = [{ k: 'name', label: 'Outlet name', w: 170 }, { k: 'site_id', label: 'Site ID', w: 90 }, { k: 'in_time', label: 'In (0900)', w: 90 }, { k: 'out_time', label: 'Out (2130)', w: 90 },
+  { k: 'optional_days', label: 'Optional on (may be left empty)', multi: 'dow', w: 300 }]
+const TEAM_FIELDS = [{ k: 'name', label: 'Team name', w: 200 }, { k: 'location', label: 'Location (printed on this team\'s Excel export)', w: 280 }]
+const LC_FIELDS = [{ k: 'code', label: 'Code', w: 90 }, { k: 'description', label: 'Description', w: 220 }, { k: 'remark', label: 'Remark', w: 420 }]
+
+function Login() {
+  const [err, setErr] = useState('')
+  const timedOut = (() => { try { return localStorage.getItem('sched_timeout') === '1' } catch (e) { return false } })()
+  const go = async e => { e.preventDefault(); const f = e.target.elements
+    try { localStorage.setItem('sched_last', String(Date.now())); localStorage.removeItem('sched_timeout') } catch (x) {}
+    const { error } = await sb.auth.signInWithPassword({ email: f.email.value.trim().toLowerCase(), password: f.password.value }); if (error) setErr(error.message) }
+  return (<main><form className="card" onSubmit={go} style={{ maxWidth: 340, margin: '56px auto 0', display: 'grid', gap: 8 }}><h2>Staff Schedule</h2>
+    {timedOut && <div className="tag pending">You were signed out after {IDLE_MIN} minutes of inactivity.</div>}
+    <input name="email" id="email" type="email" autoComplete="username" placeholder="Work email" required autoFocus />
+    <input name="password" id="password" type="password" autoComplete="current-password" placeholder="Password" required />
+    {err && <div className="err">{err}</div>}<button className="btn" type="submit">Sign in</button></form></main>)
+}
+
+function App() {
+  const [session, setSession] = useState(undefined); const [me, setMe] = useState(undefined); const [codes, setCodes] = useState([]); const [outlets, setOutlets] = useState([]); const [tab, setTab] = useState('')
+  const [teams, setTeams] = useState([]); const [sel, setSel] = useState(() => { try { return localStorage.getItem('sched_team') || '' } catch (e) { return '' } })
+  useEffect(() => { sb.auth.getSession().then(({ data }) => setSession(data.session)); const { data } = sb.auth.onAuthStateChange((_e, s) => setSession(s)); return () => data.subscription.unsubscribe() }, [])
+  useEffect(() => { if (!session) { setTab(''); return setMe(undefined) }
+    sb.from('sched_employees').select('*').eq('email', session.user.email.toLowerCase()).eq('active', true).maybeSingle().then(({ data, error }) => { if (error) alert(error.message); setMe(data || null)
+      const role = data?.role, def = isStaffRole(role) ? 'team' : 'my'; let saved = ''; try { saved = localStorage.getItem('sched_tab') || '' } catch (e) {}
+      const ok = [...(data?.in_schedule ? ['my'] : []), ...(isStaffRole(role) ? ['team'] : data?.in_schedule ? ['tview'] : []), ...(isStaffRole(role) ? ['outlets', 'emps'] : []), ...(role === 'admin' ? ['teams', 'codes'] : [])]
+      setTab(t => t || (ok.includes(saved) ? saved : def)) })
+    sb.from('sched_leave_codes').select('*').order('code').then(({ data }) => setCodes(data || [])) }, [session?.user?.email])
+  useEffect(() => { if (tab) try { localStorage.setItem('sched_tab', tab) } catch (e) {} }, [tab])
+  useEffect(() => { if (!session) return // idle sign-out
+    const KEY = 'sched_last'
+    const last = () => { try { return +localStorage.getItem(KEY) || 0 } catch (e) { return 0 } }
+    const touch = () => { try { localStorage.setItem(KEY, String(Date.now())) } catch (e) {} }
+    const expired = () => last() > 0 && Date.now() - last() > IDLE_MIN * 60000
+    const out = () => { try { localStorage.setItem('sched_timeout', '1') } catch (e) {} sb.auth.signOut() }
+    if (!last()) touch()
+    if (expired()) { out(); return }                      // came back to a page left idle (or reopened it) after the limit
+    let t = 0
+    const on = () => { if (expired()) return out(); const n = Date.now(); if (n - t > 5000) { t = n; touch() } }  // check BEFORE counting this as activity
+    const check = () => { if (expired()) out() }
+    const ev = ['click', 'keydown', 'mousemove', 'touchstart', 'scroll']
+    ev.forEach(x => window.addEventListener(x, on, true)); document.addEventListener('visibilitychange', check); window.addEventListener('focus', check)
+    const iv = setInterval(check, 15000)
+    return () => { ev.forEach(x => window.removeEventListener(x, on, true)); document.removeEventListener('visibilitychange', check); window.removeEventListener('focus', check); clearInterval(iv) } }, [!!session])
+  useEffect(() => { if (me) sb.from('sched_teams').select('*').order('sort_order').order('name').then(({ data }) => { setTeams(data || [])
+    if (me.role === 'admin') setSel(x => ((data || []).some(t => t.id === x && t.active) ? x : (data || []).find(t => t.active)?.id || '')) }) }, [me, tab])
+  const teamId = me ? (me.role === 'admin' ? sel : me.team_id) : null // admin works on the team picked in the header; everyone else on their own
+  useEffect(() => { try { if (sel) localStorage.setItem('sched_team', sel) } catch (e) {} }, [sel])
+  useEffect(() => { if (me && teamId) sb.from('sched_outlets').select('*').eq('active', true).eq('team_id', teamId).order('sort_order').order('name').then(({ data }) => setOutlets(data || [])); else setOutlets([]) }, [me, tab, teamId])
+  const [pendMap, setPendMap] = useState({}) // pending requests per team (badge), refreshed every minute
+  useEffect(() => { if (!me || !isStaffRole(me.role)) return setPendMap({})
+    const f = async () => { const { data: pr } = await sb.from('sched_change_requests').select('employee_id').eq('status', 'pending'); const { data: em } = await sb.from('sched_employees').select('id,team_id')
+      const tm = Object.fromEntries((em || []).map(e => [e.id, e.team_id])); const m = {}; (pr || []).forEach(r => { const t = tm[r.employee_id]; if (t) m[t] = (m[t] || 0) + 1 }); setPendMap(m) }
+    f(); const iv = setInterval(f, 60000); return () => clearInterval(iv) }, [me, tab])
+  const pend = Object.values(pendMap).reduce((a, b) => a + b, 0)
+  useEffect(() => { document.title = (pend ? `(${pend}) ` : '') + 'Staff Schedule' }, [pend])
+  if (session === undefined) return <main>Loading…</main>
+  if (!session) return <Login />
+  if (me === undefined) return <main>Loading…</main>
+  if (!me) return <main><div className="card">Your account ({session.user.email}) is not registered. Ask the admin to add your work email. <button className="btn alt" onClick={() => sb.auth.signOut()}>Sign out</button></div></main>
+  if (me.role !== 'admin' && !me.team_id) return <main><div className="card">You are not assigned to a team yet. Ask the admin. <button className="btn alt" onClick={() => sb.auth.signOut()}>Sign out</button></div></main>
+  const staff = isStaffRole(me.role), admin = me.role === 'admin'
+  const roles = admin ? ['employee', 'locum', 'superior', 'admin'] : ['employee', 'locum']
+  const empFields = EMP_FIELDS.map(f => (f.k === 'role' ? { ...f, opts: roles } : f)).concat(admin ? [{ k: 'team_id', label: 'Team', kv: teams.filter(t => t.active).map(t => [t.id, t.name]), w: 150 }] : [])
+  const team = teams.find(t => t.id === teamId)
+  const T = (id, label) => <button className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>{label}</button>
+  return (<>
+    <header><b>Staff Schedule</b>{admin ? <select className="hsel" value={sel} onChange={e => setSel(e.target.value)}>{teams.filter(t => t.active).map(t => <option key={t.id} value={t.id}>{t.name}{pendMap[t.id] ? ` (${pendMap[t.id]})` : ''}</option>)}</select> : <span className="tag">{team?.name}</span>}{me.in_schedule && T('my', 'My schedule')}{staff && T('team', 'Team schedule' + (pend ? ` 🔴${pend}` : ''))}{!staff && me.in_schedule && T('tview', 'Team view')}{staff && T('outlets', 'Outlets')}{staff && T('emps', 'Employees')}{admin && T('teams', 'Teams')}{admin && T('codes', 'Leave codes')}
+      <span className="sp" />{me.name} ({me.role}) <button onClick={async () => { const p = prompt('New password (min 6 characters)'); if (p) { const { error } = await sb.auth.updateUser({ password: p }); alert(error ? error.message : 'Password changed') } }}>Change password</button> <button onClick={() => sb.auth.signOut()}>Sign out</button></header>
+    <main>{tab === 'my' && <MySchedule me={me} codes={codes} outlets={outlets} />}{tab === 'tview' && !staff && <TeamView me={me} codes={codes} outlets={outlets} />}{tab === 'team' && staff && <Staff key={teamId} me={me} codes={codes} outlets={outlets} teamId={teamId} team={team} />}
+      {tab === 'outlets' && staff && <Crud key={'o' + teamId} table="sched_outlets" keyF="id" fields={OUT_FIELDS} soft sortable batch="outlets" order="name" teamScoped teamId={teamId} />}
+      {tab === 'emps' && staff && <Crud key={'e' + teamId + empFields.length} table="sched_employees" keyF="id" fields={empFields} soft sortable batch="employees" order="emp_no" outlets={outlets} teamScoped teamId={teamId} roles={roles} hideRoles={admin ? null : HIDE_ROLES} selfId={admin ? null : me.id} selfEditable={SELF_EDIT} />}
+      {tab === 'teams' && admin && <Crud table="sched_teams" keyF="id" fields={TEAM_FIELDS} soft sortable order="name" />}
+      {tab === 'codes' && admin && <Crud table="sched_leave_codes" keyF="code" fields={LC_FIELDS} order="code" />}</main>
+  </>)
+}
+ReactDOM.createRoot(document.getElementById('root')).render(<App />)
+
+
+</script></body></html>
