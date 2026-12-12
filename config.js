@@ -6,6 +6,6 @@ window.SCHED_CONFIG = {
   SUPABASE_ANON_KEY: 'sb_publishable_8bWarslneXodGjhJsEJmSA_BF5WjAVd',
 
   // Optional settings (delete the two lines below to use the defaults):
-  IDLE_MIN: 10,       // auto sign-out after this many minutes without activity
+  IDLE_MIN: 5,       // auto sign-out after this many minutes without activity
   MIN_WEEK_H: 44      // alert when a full Mon-Sun week has fewer net hours than this
 }
