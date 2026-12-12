@@ -213,6 +213,41 @@ const SELF_EDIT = ['in_schedule', 'off_days', 'outlet_ids'] // what a superior m
 const HIDE_ROLES = ['superior', 'admin'] // a superior cannot see or edit other superiors/admins
 const dbErr = e => /emp_no/.test(e.message || '') && /duplicate|unique/i.test(e.message) ? 'This employee code already exists. Codes must be unique across ALL teams.'
   : /email/.test(e.message || '') && /duplicate|unique/i.test(e.message) ? 'This login email is already used by another person.' : e.message
+// ---------- CPRMS roster export (CPRMS_Template.xlsx): one block per Mon-Sun week, cell = OUTLET@hours H (net of breaks) or the leave code; off days blank, OD/RD omitted ----------
+function cprmsLayout(month, employees, shifts, outlets) {
+  const y = +month.slice(0, 4), m = +month.slice(5), n = new Date(y, m, 0).getDate(), first = (new Date(y, m - 1, 1).getDay() + 6) % 7
+  const val = s => { if (!s) return null
+    if (s.code) return s.code === 'OD' || s.code === 'RD' ? null : s.code
+    if (!s.outlet_id && !s.in_time) return null
+    const h = Math.round(netHours(s.in_time, s.out_time) * 100) / 100
+    return (s.outlet_id ? (outlets.find(o => o.id === s.outlet_id)?.name || '?') : '?') + (h > 0 ? '@' + h + 'H' : '') }
+  const used = employees.filter(e => { for (let d = 1; d <= n; d++) if (val(shifts[e.id + '|' + d])) return true; return false }) // people with nothing all month are left out
+  const weeks = []
+  for (let start = 1 - first; start <= n; start += 7) { const dates = [], days = [], cells = used.map(() => [])
+    for (let i = 0; i < 7; i++) { const d = start + i, ok = d >= 1 && d <= n; dates.push(ok ? d : null); days.push(ok ? DOW[i].toUpperCase() : null); used.forEach((e, k) => cells[k].push(ok ? val(shifts[e.id + '|' + d]) : null)) }
+    weeks.push({ dates, days, cells }) }
+  return { used, weeks }
+}
+async function exportCPRMS({ month, superiorNo, employees, shifts, outlets }) {
+  const buf = await (await fetch('./CPRMS_Template.xlsx')).arrayBuffer()
+  const wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf)
+  const ws = wb.worksheets[0], MAXC = 10
+  const grab = r => { const row = ws.getRow(r), o = []; for (let c = 1; c <= MAXC; c++) o.push(JSON.parse(JSON.stringify(row.getCell(c).style))); return { o, h: row.height } }
+  const sDate = grab(22), sDay = grab(23), sEmp = grab(25)              // clean example rows of the template = the styles to copy
+  const { used, weeks } = cprmsLayout(month, employees, shifts, outlets)
+  ws.spliceRows(4, Math.max(ws.rowCount - 3, 1))                          // keep only the title/first header rows, rebuild the rest
+  ws.name = `Rx Roster ${MONS[+month.slice(5) - 1]} ${month.slice(0, 4)}`
+  ws.getCell('D1').value = superiorNo || null; ws.getCell('E1').value = month
+  for (let c = 4; c <= MAXC; c++) ws.getColumn(c).width = Math.max(ws.getColumn(c).width || 0, 14)
+  const put = (r, st, vals) => { const row = ws.getRow(r); row.height = st.h; for (let c = 1; c <= MAXC; c++) { const cell = row.getCell(c); cell.style = JSON.parse(JSON.stringify(st.o[c - 1])); cell.value = vals[c - 1] ?? null } }
+  let r = 4
+  weeks.forEach((w, k) => {
+    if (k === 0) { put(2, sDate, [null, null, 'Date', ...w.dates]); put(3, sDay, ['AM ID', 'PHARMACIST ID', 'Day', ...w.days]) }
+    else { put(r, sDate, [null, null, 'Date', ...w.dates]); put(r + 1, sDay, ['AM ID', 'PHARMACIST ID', 'Day', ...w.days]); r += 2 }
+    used.forEach((e, i) => { put(r, sEmp, [null, e.emp_no, e.name, ...w.cells[i]]); r++ }) })
+  const out = await wb.xlsx.writeBuffer(), a = document.createElement('a')
+  a.href = URL.createObjectURL(new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })); a.download = `CPRMS_${month}.xlsx`; a.click()
+}
 const keyMap = (rows, f) => Object.fromEntries((rows || []).map(r => [r.employee_id + '|' + r.day, f(r)]))
 
 function DayEditor({ title, note, init, codes, outlets, needReason, onSave, onClose }) {
@@ -399,6 +434,11 @@ function Staff({ me, codes, outlets, teamId, team }) {
     const nm = nextYM(month); const { data: st } = await sb.from('sched_months').select('status').eq('month', nm).eq('team_id', teamId).maybeSingle(); const nextOut = st?.status === 'confirmed'
     let nextShifts = {}; if (nextOut) { const { data } = await sb.from('sched_shifts').select('*').eq('month', nm); const tids = new Set(all.map(x => x.id)); nextShifts = keyMap((data || []).filter(r => tids.has(r.employee_id)), r => r) }
     await exportExcel({ month, location: team?.location || LOCATION, employees: emps, shifts, nextShifts, nextOut }) }
+  const downloadCprms = async () => { // outlet names come from ALL of the team's outlets (also removed ones)
+    const { data: ao } = await sb.from('sched_outlets').select('id,name').eq('team_id', teamId)
+    const sup = all.find(e => e.role === 'superior' && e.active)
+    if (!sup && !confirm('This team has no superior set, so the "Superior\'s Emp No" cell will be blank. Download anyway?')) return
+    await exportCPRMS({ month, superiorNo: sup?.emp_no || '', employees: emps, shifts, outlets: ao || outlets }) }
   const decide = async (id, ok) => { const { error } = await sb.rpc('sched_decide_change', { p_id: id, p_approve: ok, p_note: notes[id] || null }); if (error) alert(error.message); load() }
   const pending = changes.filter(r => r.status === 'pending'), history = changes.filter(r => r.status !== 'pending')
   const shown = history.filter(r => (!hf.emp || r.employee_id === hf.emp) && (!hf.status || r.status === hf.status) && (!hf.behalf || (r.requested_by && r.requested_by !== r.employee_id))
@@ -413,7 +453,8 @@ function Staff({ me, codes, outlets, teamId, team }) {
       {!confirmed && <>Max days in a row <input type="number" min="2" max="7" value={maxRun} onChange={e => setMaxRun(+e.target.value || 4)} style={{ width: 50 }} />{' '}
         <button className="btn" disabled={busy} onClick={generate}>{busy ? 'Generating…' : 'Generate draft'}</button>{' '}</>}
       {confirmed ? <button className="btn alt" onClick={() => setStatus('collecting')}>Reopen as draft</button> : <button className="btn" onClick={() => setStatus('confirmed')}>Confirm month</button>}{' '}
-      <button className="btn" disabled={pending.some(r => r.month === month)} onClick={download}>Download template</button>{' '}
+      <button className="btn" disabled={pending.some(r => r.month === month)} onClick={download}>Download for Rymnet</button>{' '}
+      <button className="btn" disabled={pending.some(r => r.month === month)} onClick={downloadCprms}>Download for CPRMS</button>{' '}
       <div><small>Export: blank days become OD, and RD on the last blank day of each Mon–Sun week; other leave codes export as 0800–1700.</small></div>
       {pending.some(r => r.month === month) && <span className="err">{pending.filter(r => r.month === month).length} change request(s) pending</span>}
     </MonthBar>
@@ -549,7 +590,10 @@ function Crud({ table, keyF, fields, soft, order, outlets, sortable, batch, team
   const drop = async target => { if (dragId == null || dragId === target[keyF]) return setDragId(null)
     const from = rows.findIndex(r => r[keyF] === dragId), to = rows.findIndex(r => r[keyF] === target[keyF]); const next = [...rows]; const [m] = next.splice(from, 1); next.splice(to, 0, m)
     const ordered = next.map((r, i) => ({ ...r, sort_order: i + 1 })); setRows(ordered); setDragId(null)
-    const { error } = await sb.from(table).upsert(ordered.filter(r => r[keyF] !== selfId)); if (error) { alert(dbErr(error)); load() } }
+    const others = ordered.filter(r => r[keyF] !== selfId), mine = selfId ? ordered.find(r => r[keyF] === selfId) : null
+    let { error } = others.length ? await sb.from(table).upsert(others) : {}
+    if (!error && mine) ({ error } = await sb.from(table).update({ sort_order: mine.sort_order }).eq(keyF, selfId))
+    if (error) { alert(dbErr(error)); load() } }
   const clean = (k, v) => (k === 'email' ? v.trim().toLowerCase() || null : v === '' ? null : v)
   const upd = async (row, k, v) => { if (clean(k, v) === row[k]) return; const { error } = await sb.from(table).update({ [k]: clean(k, v) }).eq(keyF, row[keyF]); if (error) alert(dbErr(error)); load() }
   const add = async () => { const rec = Object.fromEntries(fields.filter(f => !f.multi && !f.kv).map(f => [f.k, clean(f.k, nw[f.k] || f.def || '')]))
@@ -610,6 +654,21 @@ function App() {
       setTab(t => t || (ok.includes(saved) ? saved : def)) })
     sb.from('sched_leave_codes').select('*').order('code').then(({ data }) => setCodes(data || [])) }, [session?.user?.email])
   useEffect(() => { if (tab) try { localStorage.setItem('sched_tab', tab) } catch (e) {} }, [tab])
+  useEffect(() => { if (!session) return // idle sign-out
+    const KEY = 'sched_last'
+    const last = () => { try { return +localStorage.getItem(KEY) || 0 } catch (e) { return 0 } }
+    const touch = () => { try { localStorage.setItem(KEY, String(Date.now())) } catch (e) {} }
+    const expired = () => last() > 0 && Date.now() - last() > IDLE_MIN * 60000
+    const out = () => { try { localStorage.setItem('sched_timeout', '1') } catch (e) {} sb.auth.signOut() }
+    if (!last()) touch()
+    if (expired()) { out(); return }                      // came back to a page left idle (or reopened it) after the limit
+    let t = 0
+    const on = () => { if (expired()) return out(); const n = Date.now(); if (n - t > 5000) { t = n; touch() } }  // check BEFORE counting this as activity
+    const check = () => { if (expired()) out() }
+    const ev = ['click', 'keydown', 'mousemove', 'touchstart', 'scroll']
+    ev.forEach(x => window.addEventListener(x, on, true)); document.addEventListener('visibilitychange', check); window.addEventListener('focus', check)
+    const iv = setInterval(check, 15000)
+    return () => { ev.forEach(x => window.removeEventListener(x, on, true)); document.removeEventListener('visibilitychange', check); window.removeEventListener('focus', check); clearInterval(iv) } }, [!!session])
   useEffect(() => { if (me) sb.from('sched_teams').select('*').order('sort_order').order('name').then(({ data }) => { setTeams(data || [])
     if (me.role === 'admin') setSel(x => ((data || []).some(t => t.id === x && t.active) ? x : (data || []).find(t => t.active)?.id || '')) }) }, [me, tab])
   const teamId = me ? (me.role === 'admin' ? sel : me.team_id) : null // admin works on the team picked in the header; everyone else on their own
