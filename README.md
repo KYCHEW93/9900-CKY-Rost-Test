@@ -1,2 +1,2 @@
-Updated to V16 261212 (Done Neflify)
-Stable release
+Updated to V18 261213 (Pending Neflify)
+Added Icon, Freeze date row, added outlet checking
