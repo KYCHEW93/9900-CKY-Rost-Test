@@ -1,4 +1,9 @@
 <!doctype html><html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Staff Schedule</title>
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1f4e79">
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Schedule">
 <style>body{font-family:Calibri,Arial,sans-serif;margin:0;background:#f5f6f8;color:#222}
 header{background:#1f4e79;color:#fff;padding:10px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 header button{background:none;color:#fff;border:0;padding:6px 10px;cursor:pointer;border-bottom:2px solid transparent}
@@ -23,6 +28,10 @@ input,select{padding:5px;border:1px solid #bbb;border-radius:4px}.err{color:#b32
 .days b.wk{color:#c4630b}th.we{background:#f5b97a}td.sticky,th.sticky{position:sticky;left:0;background:#eef2f7;z-index:1;text-align:left}
 label{display:block}td label{display:inline}.rz{position:absolute;right:0;top:0;bottom:0;width:7px;cursor:col-resize}.rz:hover{background:#1f4e79}
 .btn.sm{padding:1px 8px;font-size:11px}.alert{background:#fde7e5;border:1px solid #b3261e;border-radius:6px;padding:8px;margin:6px 0}.fx td{overflow:hidden}
+.sticky-tools{position:sticky;top:0;z-index:30;box-shadow:0 2px 6px #0003}
+.card.gridwrap{overflow:auto;max-height:calc(100vh - 170px);padding:0}
+.gridwrap thead th{position:sticky;top:0;z-index:2;box-shadow:inset 0 -2px 0 #1f4e79}.gridwrap thead th.sticky{z-index:4}
+@media (max-width:640px){.sticky-tools{position:static}.gridwrap{max-height:75vh}}
 .hsel{background:#fff;color:#222;border-radius:4px;padding:3px 6px;border:0}.days{grid-template-columns:repeat(7,minmax(0,1fr))}.card{box-sizing:border-box}
 .modal{z-index:1000;overflow-y:auto;padding:12px;box-sizing:border-box}
 .modal>div{width:min(340px,100%);max-height:calc(100vh - 24px);overflow-y:auto;box-sizing:border-box}
@@ -347,7 +356,7 @@ function TeamView({ me, codes, outlets }) {
       <span className={'tag ' + (confirmed ? 'approved' : 'pending')}>{confirmed ? 'Confirmed – click a cell to request a change (e.g. a swap)' : 'Not published yet – showing everyone\'s marked dates only'}</span>
       {sent && <span className="tag approved" style={{ marginLeft: 8 }}>{sent}</span>}
     </MonthBar>
-    <div className="card scroll"><table><thead><tr><th className="sticky">Name</th>{days.map(d => { const dw = dowOf(month, d); return <th key={d} className={dw >= 5 ? 'we' : ''} style={dw === 0 ? { borderLeft: '3px solid #1f4e79' } : {}}>{d}<br /><small>{DOW[dw]}</small></th> })}</tr></thead>
+    <div className="card gridwrap"><table><thead><tr><th className="sticky">Name</th>{days.map(d => { const dw = dowOf(month, d); return <th key={d} className={dw >= 5 ? 'we' : ''} style={dw === 0 ? { borderLeft: '3px solid #1f4e79' } : {}}>{d}<br /><small>{DOW[dw]}</small></th> })}</tr></thead>
       <tbody>{team.map(e => <tr key={e.id}><td className="sticky">{e.id === me.id ? <b>{e.name} (me)</b> : e.name}</td>{days.map(d => { const k = e.id + '|' + d, sh = shifts[k], m = marks[k], dw = dowOf(month, d)
         const st = { ...(dw === 0 ? { borderLeft: '3px solid #1f4e79' } : {}), ...(dw >= 5 ? { boxShadow: 'inset 0 0 0 2px #f5a04a' } : {}),
           ...(sh?.outlet_id ? { background: `hsl(${hue(outlets, sh.outlet_id)},70%,85%)` } : sh?.code ? { background: '#c6efce' } : m ? { background: BG[m] } : dw >= 5 ? { background: '#fff1e0' } : {}) }
@@ -427,7 +436,7 @@ function Staff({ me, codes, outlets, teamId, team }) {
     if (r.error) throw r.error; setEdit(null); load()
   }
   const setStatus = async s => {
-    if (s === 'confirmed' && !confirm(`Confirm ${month}? ${cnt('h')} hard issue(s), ${cnt('w')} warning(s), ${lowH.length} week(s) under ${MIN_WEEK_H}h. Employees will see it and must request approval to change it.`)) return
+    if (s === 'confirmed' && !confirm(`Confirm ${month}? ${cnt('h')} hard issue(s), ${cnt('w')} warning(s), ${lowH.length} week(s) under ${MIN_WEEK_H}h, ${gaps.length} uncovered outlet-day(s). Employees will see it and must request approval to change it.`)) return
     const { error } = await sb.rpc('sched_set_month', { p_month: month, p_team: teamId, p_status: s }); if (error) alert(error.message); load()
   }
   const download = async () => { // weeks running into next month: use next month's schedule only if it is out (confirmed)
@@ -446,6 +455,10 @@ function Staff({ me, codes, outlets, teamId, team }) {
   const delHist = async ids => { if (!ids.length || !confirm(`Permanently delete ${ids.length} history record(s)? The schedule itself is not changed.`)) return
     const { error } = await sb.from('sched_change_requests').delete().in('id', ids); if (error) alert(error.message); load() }
   const days = Array.from({ length: dim(month) }, (_, i) => i + 1)
+  const gaps = [], gapDays = {}   // outlet-days with nobody assigned (employee or locum)
+  outlets.forEach(o => days.forEach(d => { if ((o.optional_days || []).includes(dowOf(month, d))) return
+    if (!emps.some(e => shifts[e.id + '|' + d]?.outlet_id === o.id)) { gaps.push({ o, d }); gapDays[d] = (gapDays[d] || 0) + 1 } }))
+  const byOutlet = outlets.map(o => ({ o, days: gaps.filter(g => g.o.id === o.id).map(g => g.d) })).filter(x => x.days.length)
   const tools = [['shift', 'Click = assign / change outlet'], ['off', 'Remove shift'], ['code', 'Edit / leave code'], ['L', 'Lock'], ['H', 'Hard off'], ['o', 'Prefer off'], ['w', 'Prefer work'], ['clear', 'Clear mark']]
   return (<>
     <MonthBar month={month} setMonth={setMonth}>
@@ -458,14 +471,18 @@ function Staff({ me, codes, outlets, teamId, team }) {
       <div><small>Export: blank days become OD, and RD on the last blank day of each Mon–Sun week; other leave codes export as 0800–1700.</small></div>
       {pending.some(r => r.month === month) && <span className="err">{pending.filter(r => r.month === month).length} change request(s) pending</span>}
     </MonthBar>
-    <div className="card"><b>Tool:</b> {tools.map(([k, l]) => <button key={k} className={'btn ' + (tool === k ? '' : 'alt')} onClick={() => setTool(k)} style={{ margin: '0 4px 4px 0' }}>{l}</button>)}<br />
-      {outlets.map(o => <span key={o.id} className="tag" style={{ background: `hsl(${hue(outlets, o.id)},70%,85%)`, marginRight: 4 }}>{o.name}</span>)}
-      <span className="tag">{cnt('h')} hard</span> <span className="tag pending">{cnt('w')} warnings</span> <span className="tag">{cnt('s')} soft</span></div>
-    <div className="card scroll"><table><thead><tr><th className="sticky">Name</th>{days.map(d => { const dw = dowOf(month, d); return <th key={d} className={dw >= 5 ? 'we' : ''} style={dw === 0 ? { borderLeft: '3px solid #1f4e79' } : {}}>{d}<br /><small>{DOW[dw]}</small></th> })}</tr></thead>
+    <div className="card sticky-tools"><b>Tool:</b> {tools.map(([k, l]) => <button key={k} className={'btn ' + (tool === k ? '' : 'alt')} onClick={() => setTool(k)} style={{ margin: '0 4px 4px 0' }}>{l}</button>)}{' '}
+      <span className="tag">{cnt('h')} hard</span> <span className="tag pending">{cnt('w')} warnings</span> <span className="tag">{cnt('s')} soft</span>{' '}
+      {gaps.length > 0 ? <span className="tag rejected">⚠ {gaps.length} uncovered outlet-day(s)</span> : outlets.length > 0 && <span className="tag approved">all outlets covered</span>}</div>
+    <div className="card" style={{ padding: '6px 10px' }}><small>Outlets:</small> {outlets.map(o => <span key={o.id} className="tag" style={{ background: `hsl(${hue(outlets, o.id)},70%,85%)`, marginRight: 4 }}>{o.name}</span>)}</div>
+    {gaps.length > 0 && <details open className="alert"><summary><b>⚠ {gaps.length} outlet-day(s) have nobody assigned</b> <small>(days ticked "Optional on" are not counted)</small></summary>
+      <ul style={{ margin: '4px 0', maxHeight: 150, overflow: 'auto' }}>{byOutlet.map(x => <li key={x.o.id}><b>{x.o.name}</b>: {x.days.map(d => `${d} ${DOW[dowOf(month, d)]}`).join(', ')}</li>)}</ul></details>}
+    <div className="card gridwrap"><table><thead><tr><th className="sticky">Name</th>{days.map(d => { const dw = dowOf(month, d); return <th key={d} className={dw >= 5 ? 'we' : ''} style={dw === 0 ? { borderLeft: '3px solid #1f4e79' } : {}}>{d}<br /><small>{DOW[dw]}</small><div style={{ fontSize: 10, lineHeight: 1.1, color: '#b3261e' }}>{gapDays[d] ? '⚠' + gapDays[d] : '\u00a0'}</div></th> })}</tr></thead>
       <tbody>{emps.map(e => <tr key={e.id}><td className="sticky">{e.name}{e.role === 'locum' && <span className="tag" style={{ marginLeft: 4 }}>locum</span>}</td>{days.map(d => { const k = e.id + '|' + d, s = shifts[k], m = marks[k], dw = dowOf(month, d), fo = fixed[k] && !m
         const st = { ...(dw === 0 ? { borderLeft: '3px solid #1f4e79' } : {}), ...(dw >= 5 ? { boxShadow: 'inset 0 0 0 2px #f5a04a' } : {}),
           ...(s?.outlet_id ? { background: `hsl(${hue(outlets, s.outlet_id)},70%,85%)` } : s?.code ? { background: '#c6efce' } : m === 'H' ? { background: '#f4b6b1' } : fo ? { background: '#d9d9d9' } : dw >= 5 ? { background: '#fff1e0' } : {}) }
-        return <td key={d} className="c" onClick={() => click(e, d)} style={st} title={m ? `${MARK[m]} – marked ${fmtDT(mrow[k]?.marked_at)}` : ''}>{showV(s, outlets) || (fo ? 'OFF' : '')}{m && <sup style={{ color: '#b3261e' }}> {m}</sup>}<OddT s={s} outlets={outlets} /></td> })}</tr>)}</tbody></table>
+        return <td key={d} className="c" onClick={() => click(e, d)} style={st} title={m ? `${MARK[m]} – marked ${fmtDT(mrow[k]?.marked_at)}` : ''}>{showV(s, outlets) || (fo ? 'OFF' : '')}{m && <sup style={{ color: '#b3261e' }}> {m}</sup>}<OddT s={s} outlets={outlets} /></td> })}</tr>)}</tbody>
+        <tfoot><tr><td className="sticky">Uncovered outlets</td>{days.map(d => <td key={d} title={gaps.filter(g => g.d === d).map(g => g.o.name).join(', ')} style={gapDays[d] ? { background: '#f4b6b1', fontWeight: 'bold', color: '#7a0b05' } : {}}>{gapDays[d] || ''}</td>)}</tr></tfoot></table>
       <small>Orange = weekend, blue line = Monday (new week), grey OFF = fixed weekday off. A small time under an outlet = hours differ from that outlet's default.</small></div>
     <MarkList rows={markRows} month={month} nameOf={name} meId={me.id} />
     <div className="card scroll"><b>Work hours</b> <small>(weeks run Mon–Sun · net hours = In to Out minus break: over 5h = 30 min, over 10h = 1 h · leave days count 0 · red = full week under {MIN_WEEK_H}h, amber = shift count differs from the weekly standard · locums are exempt from both)</small>
