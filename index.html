@@ -188,6 +188,7 @@ const MARK = { H: 'Hard off', o: 'Prefer off', w: 'Prefer work', L: 'Locked' }
 const hue = (outlets, id) => { const i = outlets.findIndex(o => o.id === id); return i < 0 ? 0 : Math.round(i * 360 / Math.max(outlets.length, 1)) }
 const showV = (v, outlets) => !v ? '' : v.code || (v.outlet_id ? (outlets.find(o => o.id === v.outlet_id)?.name || '?') : v.in_time ? `${v.in_time}-${v.out_time || ''}` : '')
 const MIN_WEEK_H = (window.SCHED_CONFIG || {}).MIN_WEEK_H || 44 // alert when a FULL Mon-Sun week has fewer net hours than this
+const APP_VERSION = (window.SCHED_CONFIG || {}).APP_VERSION || 'v2.0' // shown below the Sign in card; change in config.js (or here)
 const IDLE_MIN = (window.SCHED_CONFIG || {}).IDLE_MIN || 10 // auto sign-out after this many minutes without activity
 const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const MONS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
@@ -291,8 +292,8 @@ function DayEditor({ title, note, init, codes, outlets, needReason, onSave, onCl
 const MonthBar = ({ month, setMonth, children }) => (
   <div className="card"><input type="month" value={month} onChange={e => e.target.value && setMonth(e.target.value)} /> {children}</div>)
 
-function MySchedule({ me, codes, outlets }) {
-  const [month, setMonth] = useState(ym()); const [confirmed, setConfirmed] = useState(false); const [marks, setMarks] = useState({})
+function MySchedule({ me, codes, outlets, month, setMonth }) {
+  const [confirmed, setConfirmed] = useState(false); const [marks, setMarks] = useState({})
   const [shifts, setShifts] = useState({}); const [reqs, setReqs] = useState([]); const [tool, setTool] = useState('H'); const [edit, setEdit] = useState(null); const [team, setTeam] = useState([])
   const load = useCallback(async () => {
     const { data: m } = await sb.from('sched_months').select('status').eq('month', month).eq('team_id', me.team_id).maybeSingle(); setConfirmed(m?.status === 'confirmed')
@@ -337,8 +338,8 @@ function MySchedule({ me, codes, outlets }) {
   </>)
 }
 
-function TeamView({ me, codes, outlets }) {
-  const [month, setMonth] = useState(ym()); const [team, setTeam] = useState([]); const [shifts, setShifts] = useState({}); const [marks, setMarks] = useState({})
+function TeamView({ me, codes, outlets, month, setMonth }) {
+  const [team, setTeam] = useState([]); const [shifts, setShifts] = useState({}); const [marks, setMarks] = useState({})
   const [confirmed, setConfirmed] = useState(false); const [edit, setEdit] = useState(null); const [sent, setSent] = useState(''); const [markRows, setMarkRows] = useState([])
   const load = useCallback(async () => {
     const { data: t } = await sb.from('sched_team').select('*').order('sort_order'); setTeam(t || [])
@@ -368,8 +369,8 @@ function TeamView({ me, codes, outlets }) {
   </>)
 }
 
-function Staff({ me, codes, outlets, teamId, team }) {
-  const [month, setMonth] = useState(ym()); const [all, setAll] = useState([]); const [shifts, setShifts] = useState({}); const [marks, setMarks] = useState({})
+function Staff({ me, codes, outlets, teamId, team, month, setMonth }) {
+  const [all, setAll] = useState([]); const [shifts, setShifts] = useState({}); const [marks, setMarks] = useState({})
   const [changes, setChanges] = useState([]); const [confirmed, setConfirmed] = useState(false); const [tool, setTool] = useState('shift'); const [maxRun, setMaxRun] = useState(4)
   const [edit, setEdit] = useState(null); const [notes, setNotes] = useState({}); const [busy, setBusy] = useState(false)
   const [hf, setHf] = useState({ emp: '', status: '', behalf: false, q: '' }); const [allMonths, setAllMonths] = useState(false); const [markRows, setMarkRows] = useState([])
@@ -594,7 +595,7 @@ function BatchImport({ kind, onDone, teamId, roles }) {
 // Generic add / edit / remove list used for Employees, Outlets and Leave codes.
 // Drag a header's right edge to resize a column; drag the ⠿ handle to re-order rows (when sortable).
 function Crud({ table, keyF, fields, soft, order, outlets, sortable, batch, teamScoped, teamId, roles, hideRoles, selfId, selfEditable }) {
-  const [rows, setRows] = useState([]); const [nw, setNw] = useState({}); const [dragId, setDragId] = useState(null)
+  const [rows, setRows] = useState([]); const [nw, setNw] = useState({}); const [dragId, setDragId] = useState(null); const [showRemoved, setShowRemoved] = useState(false)
   const [wd, setWd] = useState(() => { try { return JSON.parse(localStorage.getItem('w_' + table)) || {} } catch (e) { return {} } })
   const load = useCallback(async () => { let q = sb.from(table).select('*'); if (teamScoped) q = q.eq('team_id', teamId); if (sortable) q = q.order('sort_order'); const { data, error } = await q.order(order); if (error) alert(dbErr(error)); setRows((data || []).filter(r => !hideRoles || !hideRoles.includes(r.role) || r[keyF] === selfId)) }, [table, order, sortable, teamScoped, teamId, hideRoles, selfId])
   useEffect(() => { load() }, [load])
@@ -625,18 +626,18 @@ function Crud({ table, keyF, fields, soft, order, outlets, sortable, batch, team
     : f.multi === 'dow' ? <div key={key}>{boxes(DOW.map((n, i) => [i, n]), val, onChange)}</div>
     : f.opts ? <select key={key} defaultValue={val ?? f.def} onChange={e => onChange(e.target.value)}>{f.opts.map(o => <option key={o}>{o}</option>)}</select>
     : <input key={key} defaultValue={val ?? ''} placeholder={f.label} onBlur={e => onChange(e.target.value)} />
-  return (<div className="card scroll"><div style={{ marginBottom: 8 }}><small>Drag a column's right edge to resize{sortable ? '; drag ⠿ to re-order rows' : ''}.</small> <button className="btn alt sm" onClick={resetW}>Reset widths</button></div>
+  return (<div className="card scroll"><div style={{ marginBottom: 8 }}><small>Drag a column's right edge to resize{sortable ? '; drag ⠿ to re-order rows' : ''}.</small> <button className="btn alt sm" onClick={resetW}>Reset widths</button>{soft && <label style={{ marginLeft: 12 }}><input type="checkbox" checked={showRemoved} onChange={e => setShowRemoved(e.target.checked)} /> Show removed{rows.some(r => !r.active) ? ` (${rows.filter(r => !r.active).length})` : ''}</label>}</div>
     {batch && <BatchImport kind={batch} onDone={load} teamId={teamId} roles={roles} />}
     <table className="fx" style={{ tableLayout: 'fixed', width: fields.reduce((a, f) => a + W(f), 0) + 100 + (sortable ? 30 : 0) }}>
       <colgroup>{sortable && <col style={{ width: 30 }} />}{fields.map(f => <col key={f.k} style={{ width: W(f) }} />)}<col style={{ width: 100 }} /></colgroup>
       <thead><tr>{sortable && <th />}{fields.map(f => <th key={f.k} style={{ position: 'relative' }}>{f.label}<span className="rz" onMouseDown={e => drag(e, f)} /></th>)}<th /></tr></thead><tbody>
-    {rows.map(r => { const own = !!selfId && r[keyF] === selfId; return <tr key={r[keyF]} onDragOver={e => sortable && e.preventDefault()} onDrop={() => sortable && drop(r)} style={{ opacity: soft && !r.active ? .45 : 1, outline: dragId === r[keyF] ? '2px dashed #1f4e79' : 'none', background: own ? '#eef6ff' : undefined }}>
+    {rows.filter(r => !soft || showRemoved || r.active).map(r => { const own = !!selfId && r[keyF] === selfId; return <tr key={r[keyF]} onDragOver={e => sortable && e.preventDefault()} onDrop={() => sortable && drop(r)} style={{ opacity: soft && !r.active ? .45 : 1, outline: dragId === r[keyF] ? '2px dashed #1f4e79' : 'none', background: own ? '#eef6ff' : undefined }}>
       {sortable && <td draggable onDragStart={() => setDragId(r[keyF])} onDragEnd={() => setDragId(null)} style={{ cursor: 'grab', fontSize: 18 }} title="Drag to re-order">⠿</td>}
       {fields.map(f => <td key={f.k}>{own && !(selfEditable || []).includes(f.k) ? <span style={{ opacity: .75 }} title="Only the admin can change this">{String(r[f.k] ?? '')}</span> : cell(f, r[f.k], v => upd(r, f.k, v), r[keyF] + f.k + r[f.k])}</td>)}
       <td>{own ? <small>(you)</small> : <button className="btn bad" onClick={() => del(r)}>{soft ? (r.active ? 'Remove' : 'Restore') : 'Delete'}</button>}</td></tr> })}
     <tr>{sortable && <td />}{fields.map(f => <td key={f.k}>{f.kv ? <small>this team</small> : f.multi ? <small>tick after adding</small> : f.opts ? <select value={nw[f.k] || f.def} onChange={e => setNw({ ...nw, [f.k]: e.target.value })}>{f.opts.map(o => <option key={o}>{o}</option>)}</select>
       : <input value={nw[f.k] || ''} placeholder={f.label} onChange={e => setNw({ ...nw, [f.k]: e.target.value })} />}</td>)}<td><button className="btn" onClick={add}>Add</button></td></tr>
-  </tbody></table>{soft && <small>"Remove" deactivates (history is kept). "Restore" brings it back.</small>}</div>)
+  </tbody></table>{soft && <small>"Remove" hides it (history is kept). Tick "Show removed" to see removed items and "Restore" them.</small>}</div>)
 }
 const EMP_FIELDS = [{ k: 'emp_no', label: 'Emp No', w: 90 }, { k: 'name', label: 'Name', w: 150 }, { k: 'dept', label: 'Dept', w: 160 }, { k: 'position', label: 'Position', w: 90 },
   { k: 'email', label: 'Login email', w: 230 }, { k: 'role', label: 'Role', opts: ['employee', 'locum', 'superior', 'admin'], def: 'employee', w: 105 },
@@ -657,7 +658,8 @@ function Login() {
     {timedOut && <div className="tag pending">You were signed out after {IDLE_MIN} minutes of inactivity.</div>}
     <input name="email" id="email" type="email" autoComplete="username" placeholder="Work email" required autoFocus />
     <input name="password" id="password" type="password" autoComplete="current-password" placeholder="Password" required />
-    {err && <div className="err">{err}</div>}<button className="btn" type="submit">Sign in</button></form></main>)
+    {err && <div className="err">{err}</div>}<button className="btn" type="submit">Sign in</button></form>
+    <div style={{ textAlign: 'center', marginTop: 12, fontSize: 12, color: '#888' }}>{APP_VERSION}</div></main>)
 }
 
 function App() {
@@ -671,6 +673,10 @@ function App() {
       setTab(t => t || (ok.includes(saved) ? saved : def)) })
     sb.from('sched_leave_codes').select('*').order('code').then(({ data }) => setCodes(data || [])) }, [session?.user?.email])
   useEffect(() => { if (tab) try { localStorage.setItem('sched_tab', tab) } catch (e) {} }, [tab])
+  // month being viewed: shared by all schedule tabs, kept for this login only (sessionStorage), reset to the current month after sign-out
+  const [month, setMonthRaw] = useState(() => { try { return sessionStorage.getItem('sched_month') || ym() } catch (e) { return ym() } })
+  const setMonth = m => { setMonthRaw(m); try { sessionStorage.setItem('sched_month', m) } catch (e) {} }
+  useEffect(() => { if (session === null) { setMonthRaw(ym()); try { sessionStorage.removeItem('sched_month') } catch (e) {} } }, [session])
   useEffect(() => { if (!session) return // idle sign-out
     const KEY = 'sched_last'
     const last = () => { try { return +localStorage.getItem(KEY) || 0 } catch (e) { return 0 } }
@@ -711,7 +717,7 @@ function App() {
   return (<>
     <header><b>Staff Schedule</b>{admin ? <select className="hsel" value={sel} onChange={e => setSel(e.target.value)}>{teams.filter(t => t.active).map(t => <option key={t.id} value={t.id}>{t.name}{pendMap[t.id] ? ` (${pendMap[t.id]})` : ''}</option>)}</select> : <span className="tag">{team?.name}</span>}{me.in_schedule && T('my', 'My schedule')}{staff && T('team', 'Team schedule' + (pend ? ` 🔴${pend}` : ''))}{!staff && me.in_schedule && T('tview', 'Team view')}{staff && T('outlets', 'Outlets')}{staff && T('emps', 'Employees')}{admin && T('teams', 'Teams')}{admin && T('codes', 'Leave codes')}
       <span className="sp" />{me.name} ({me.role}) <button onClick={async () => { const p = prompt('New password (min 6 characters)'); if (p) { const { error } = await sb.auth.updateUser({ password: p }); alert(error ? error.message : 'Password changed') } }}>Change password</button> <button onClick={() => sb.auth.signOut()}>Sign out</button></header>
-    <main>{tab === 'my' && <MySchedule me={me} codes={codes} outlets={outlets} />}{tab === 'tview' && !staff && <TeamView me={me} codes={codes} outlets={outlets} />}{tab === 'team' && staff && <Staff key={teamId} me={me} codes={codes} outlets={outlets} teamId={teamId} team={team} />}
+    <main>{tab === 'my' && <MySchedule me={me} codes={codes} outlets={outlets} month={month} setMonth={setMonth} />}{tab === 'tview' && !staff && <TeamView me={me} codes={codes} outlets={outlets} month={month} setMonth={setMonth} />}{tab === 'team' && staff && <Staff key={teamId} me={me} codes={codes} outlets={outlets} teamId={teamId} team={team} month={month} setMonth={setMonth} />}
       {tab === 'outlets' && staff && <Crud key={'o' + teamId} table="sched_outlets" keyF="id" fields={OUT_FIELDS} soft sortable batch="outlets" order="name" teamScoped teamId={teamId} />}
       {tab === 'emps' && staff && <Crud key={'e' + teamId + empFields.length} table="sched_employees" keyF="id" fields={empFields} soft sortable batch="employees" order="emp_no" outlets={outlets} teamScoped teamId={teamId} roles={roles} hideRoles={admin ? null : HIDE_ROLES} selfId={admin ? null : me.id} selfEditable={SELF_EDIT} />}
       {tab === 'teams' && admin && <Crud table="sched_teams" keyF="id" fields={TEAM_FIELDS} soft sortable order="name" />}
