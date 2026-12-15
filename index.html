@@ -1,4 +1,4 @@
-<!doctype html><html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Staff Schedule</title>
+<!doctype html><html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>RX Schedule</title>
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="manifest" href="manifest.json">
@@ -188,7 +188,8 @@ const MARK = { H: 'Hard off', o: 'Prefer off', w: 'Prefer work', L: 'Locked' }
 const hue = (outlets, id) => { const i = outlets.findIndex(o => o.id === id); return i < 0 ? 0 : Math.round(i * 360 / Math.max(outlets.length, 1)) }
 const showV = (v, outlets) => !v ? '' : v.code || (v.outlet_id ? (outlets.find(o => o.id === v.outlet_id)?.name || '?') : v.in_time ? `${v.in_time}-${v.out_time || ''}` : '')
 const MIN_WEEK_H = (window.SCHED_CONFIG || {}).MIN_WEEK_H || 44 // alert when a FULL Mon-Sun week has fewer net hours than this
-const APP_VERSION = (window.SCHED_CONFIG || {}).APP_VERSION || 'v2.0' // shown below the Sign in card; change in config.js (or here)
+const roleLabel = r => (r === 'employee' ? 'Rx' : r) // display only; the stored role value stays 'employee'
+const APP_VERSION = (window.SCHED_CONFIG || {}).APP_VERSION || 'v2.0.1' // shown below the Sign in card; change in config.js (or here)
 const IDLE_MIN = (window.SCHED_CONFIG || {}).IDLE_MIN || 10 // auto sign-out after this many minutes without activity
 const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const MONS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
@@ -529,9 +530,9 @@ const TEMPLATES = {
     notes: ['Delete the two example rows before uploading your own.', 'name: required. An existing outlet with the same name is UPDATED, otherwise a new one is added.', 'site_id: the SITE ID printed on the schedule template.',
       'in_time / out_time: 4 digits, 24-hour, e.g. 0900 and 2130.', 'optional_days: weekdays this outlet may be left empty, separated by ; e.g. Wed or Wed;Sat. Leave blank if none.'] },
   employees: { sheet: 'Employees', cols: ['emp_no', 'name', 'dept', 'position', 'email', 'role', 'in_schedule', 'off_days', 'outlets'],
-    example: [['EX001', 'Example Person', 'RSO-Branch', 'BM', 'example.person@company.com', 'employee', 'true', 'Wed', 'Example Outlet A;Example Outlet B'], ['EX002', 'Example Locum', 'RSO-Locum', 'LCM', '', 'locum', 'true', '', '']],
+    example: [['EX001', 'Example Person', 'RSO-Branch', 'BM', 'example.person@company.com', 'Rx', 'true', 'Wed', 'Example Outlet A;Example Outlet B'], ['EX002', 'Example Locum', 'RSO-Locum', 'LCM', '', 'locum', 'true', '', '']],
     notes: ['Upload Outlets first, then Employees. Delete the two example rows before uploading your own.', 'emp_no: required. An existing employee with the same emp_no is UPDATED (values in the file replace the old ones), otherwise a new one is added.', 'name: required.',
-      'email: the work email used to sign in (also create the login in Supabase Authentication). Optional.', 'role: employee, locum, superior or admin (blank = employee).', 'in_schedule: true or false (blank = true).',
+      'email: the work email used to sign in (also create the login in Supabase Authentication). Optional.', 'role: Rx, locum, superior or admin (blank = Rx).', 'in_schedule: true or false (blank = true).',
       'off_days: weekdays this person never works, separated by ; e.g. Wed;Fri.', 'outlets: outlet names EXACTLY as in the Outlets tab, separated by ;. Blank = may work any outlet.'] } }
 const cellText = v => (v == null ? '' : typeof v === 'object' ? (v.text ? String(v.text) : v.result != null ? String(v.result) : v.richText ? v.richText.map(t => t.text).join('') : '') : String(v)).trim()
 const parseCSV = txt => { const rows = []; let r = [], c = '', q = false; txt = txt.replace(/^\uFEFF/, '')
@@ -569,7 +570,7 @@ async function planEmployees(rows, teamId, roles) {
   const errors = [], add = [], upd = [], seen = new Set(); let max = Math.max(0, ...(ex || []).map(o => o.sort_order || 0))
   rows.forEach(r => { const err = m => errors.push(`Row ${r.line}: ${m}`)
     if (!r.emp_no || !r.name) return err('emp_no and name are required'); if (seen.has(r.emp_no.toLowerCase())) return err('duplicate emp_no in file'); seen.add(r.emp_no.toLowerCase())
-    const role = (r.role || 'employee').toLowerCase(); const okRoles = roles || ['employee', 'locum']; if (!okRoles.includes(role)) err('role must be one of: ' + okRoles.join(', '))
+    const role = (String(r.role || 'employee').trim().toLowerCase().replace(/^rx$/, 'employee')); const okRoles = roles || ['employee', 'locum']; if (!okRoles.includes(role)) err('role must be one of: ' + okRoles.map(roleLabel).join(', '))
     const email = (r.email || '').toLowerCase(); if (email && !/^\S+@\S+\.\S+$/.test(email)) err('email looks invalid')
     const ins = (r.in_schedule || 'true').toLowerCase(); if (!['true', 'false', 'yes', 'no', '1', '0'].includes(ins)) err('in_schedule must be true or false')
     const outlet_ids = (r.outlets || '').split(';').map(x => x.trim()).filter(Boolean).map(n => { const o = (ou || []).find(q => q.name.toLowerCase() === n.toLowerCase()); if (!o) err('outlet "' + n + '" does not exist (upload outlets first)'); return o?.id }).filter(Boolean)
@@ -624,7 +625,7 @@ function Crud({ table, keyF, fields, soft, order, outlets, sortable, batch, team
     onChange={e => { const s = new Set(val || []); e.target.checked ? s.add(v) : s.delete(v); onChange([...s].sort()) }} />{label}</label>)}</div>
   const cell = (f, val, onChange, key) => f.kv ? <select key={key} defaultValue={val ?? ''} onChange={e => onChange(e.target.value)}>{f.kv.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select> : f.multi === 'outlets' ? <div key={key}>{boxes((outlets || []).map(o => [o.id, o.name]), val, onChange)}</div>
     : f.multi === 'dow' ? <div key={key}>{boxes(DOW.map((n, i) => [i, n]), val, onChange)}</div>
-    : f.opts ? <select key={key} defaultValue={val ?? f.def} onChange={e => onChange(e.target.value)}>{f.opts.map(o => <option key={o}>{o}</option>)}</select>
+    : f.opts ? <select key={key} defaultValue={val ?? f.def} onChange={e => onChange(e.target.value)}>{f.opts.map(o => <option key={o} value={o}>{f.k === 'role' ? roleLabel(o) : o}</option>)}</select>
     : <input key={key} defaultValue={val ?? ''} placeholder={f.label} onBlur={e => onChange(e.target.value)} />
   return (<div className="card scroll"><div style={{ marginBottom: 8 }}><small>Drag a column's right edge to resize{sortable ? '; drag ⠿ to re-order rows' : ''}.</small> <button className="btn alt sm" onClick={resetW}>Reset widths</button>{soft && <label style={{ marginLeft: 12 }}><input type="checkbox" checked={showRemoved} onChange={e => setShowRemoved(e.target.checked)} /> Show removed{rows.some(r => !r.active) ? ` (${rows.filter(r => !r.active).length})` : ''}</label>}</div>
     {batch && <BatchImport kind={batch} onDone={load} teamId={teamId} roles={roles} />}
@@ -635,7 +636,7 @@ function Crud({ table, keyF, fields, soft, order, outlets, sortable, batch, team
       {sortable && <td draggable onDragStart={() => setDragId(r[keyF])} onDragEnd={() => setDragId(null)} style={{ cursor: 'grab', fontSize: 18 }} title="Drag to re-order">⠿</td>}
       {fields.map(f => <td key={f.k}>{own && !(selfEditable || []).includes(f.k) ? <span style={{ opacity: .75 }} title="Only the admin can change this">{String(r[f.k] ?? '')}</span> : cell(f, r[f.k], v => upd(r, f.k, v), r[keyF] + f.k + r[f.k])}</td>)}
       <td>{own ? <small>(you)</small> : <button className="btn bad" onClick={() => del(r)}>{soft ? (r.active ? 'Remove' : 'Restore') : 'Delete'}</button>}</td></tr> })}
-    <tr>{sortable && <td />}{fields.map(f => <td key={f.k}>{f.kv ? <small>this team</small> : f.multi ? <small>tick after adding</small> : f.opts ? <select value={nw[f.k] || f.def} onChange={e => setNw({ ...nw, [f.k]: e.target.value })}>{f.opts.map(o => <option key={o}>{o}</option>)}</select>
+    <tr>{sortable && <td />}{fields.map(f => <td key={f.k}>{f.kv ? <small>this team</small> : f.multi ? <small>tick after adding</small> : f.opts ? <select value={nw[f.k] || f.def} onChange={e => setNw({ ...nw, [f.k]: e.target.value })}>{f.opts.map(o => <option key={o} value={o}>{f.k === 'role' ? roleLabel(o) : o}</option>)}</select>
       : <input value={nw[f.k] || ''} placeholder={f.label} onChange={e => setNw({ ...nw, [f.k]: e.target.value })} />}</td>)}<td><button className="btn" onClick={add}>Add</button></td></tr>
   </tbody></table>{soft && <small>"Remove" hides it (history is kept). Tick "Show removed" to see removed items and "Restore" them.</small>}</div>)
 }
@@ -654,7 +655,7 @@ function Login() {
   const go = async e => { e.preventDefault(); const f = e.target.elements
     try { localStorage.setItem('sched_last', String(Date.now())); localStorage.removeItem('sched_timeout') } catch (x) {}
     const { error } = await sb.auth.signInWithPassword({ email: f.email.value.trim().toLowerCase(), password: f.password.value }); if (error) setErr(error.message) }
-  return (<main><form className="card" onSubmit={go} style={{ maxWidth: 340, margin: '56px auto 0', display: 'grid', gap: 8 }}><h2>Staff Schedule</h2>
+  return (<main><form className="card" onSubmit={go} style={{ maxWidth: 340, margin: '56px auto 0', display: 'grid', gap: 8 }}><h2 style={{ display: 'flex', alignItems: 'center', gap: 10 }}><img src="icon-192.png" alt="" style={{ width: 40, height: 40, borderRadius: 9 }} />RX Schedule</h2>
     {timedOut && <div className="tag pending">You were signed out after {IDLE_MIN} minutes of inactivity.</div>}
     <input name="email" id="email" type="email" autoComplete="username" placeholder="Work email" required autoFocus />
     <input name="password" id="password" type="password" autoComplete="current-password" placeholder="Password" required />
@@ -703,7 +704,7 @@ function App() {
       const tm = Object.fromEntries((em || []).map(e => [e.id, e.team_id])); const m = {}; (pr || []).forEach(r => { const t = tm[r.employee_id]; if (t) m[t] = (m[t] || 0) + 1 }); setPendMap(m) }
     f(); const iv = setInterval(f, 60000); return () => clearInterval(iv) }, [me, tab])
   const pend = Object.values(pendMap).reduce((a, b) => a + b, 0)
-  useEffect(() => { document.title = (pend ? `(${pend}) ` : '') + 'Staff Schedule' }, [pend])
+  useEffect(() => { document.title = (pend ? `(${pend}) ` : '') + 'RX Schedule' }, [pend])
   if (session === undefined) return <main>Loading…</main>
   if (!session) return <Login />
   if (me === undefined) return <main>Loading…</main>
@@ -715,8 +716,8 @@ function App() {
   const team = teams.find(t => t.id === teamId)
   const T = (id, label) => <button className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>{label}</button>
   return (<>
-    <header><b>Staff Schedule</b>{admin ? <select className="hsel" value={sel} onChange={e => setSel(e.target.value)}>{teams.filter(t => t.active).map(t => <option key={t.id} value={t.id}>{t.name}{pendMap[t.id] ? ` (${pendMap[t.id]})` : ''}</option>)}</select> : <span className="tag">{team?.name}</span>}{me.in_schedule && T('my', 'My schedule')}{staff && T('team', 'Team schedule' + (pend ? ` 🔴${pend}` : ''))}{!staff && me.in_schedule && T('tview', 'Team view')}{staff && T('outlets', 'Outlets')}{staff && T('emps', 'Employees')}{admin && T('teams', 'Teams')}{admin && T('codes', 'Leave codes')}
-      <span className="sp" />{me.name} ({me.role}) <button onClick={async () => { const p = prompt('New password (min 6 characters)'); if (p) { const { error } = await sb.auth.updateUser({ password: p }); alert(error ? error.message : 'Password changed') } }}>Change password</button> <button onClick={() => sb.auth.signOut()}>Sign out</button></header>
+    <header><b style={{ display: 'flex', alignItems: 'center', gap: 8 }}><img src="icon-192.png" alt="" style={{ width: 28, height: 28, borderRadius: 6 }} />RX Schedule</b>{admin ? <select className="hsel" value={sel} onChange={e => setSel(e.target.value)}>{teams.filter(t => t.active).map(t => <option key={t.id} value={t.id}>{t.name}{pendMap[t.id] ? ` (${pendMap[t.id]})` : ''}</option>)}</select> : <span className="tag">{team?.name}</span>}{me.in_schedule && T('my', 'My schedule')}{staff && T('team', 'Team schedule' + (pend ? ` 🔴${pend}` : ''))}{!staff && me.in_schedule && T('tview', 'Team view')}{staff && T('outlets', 'Outlets')}{staff && T('emps', 'Employees')}{admin && T('teams', 'Teams')}{admin && T('codes', 'Leave codes')}
+      <span className="sp" />{me.name} ({roleLabel(me.role)}) <button onClick={async () => { const p = prompt('New password (min 6 characters)'); if (p) { const { error } = await sb.auth.updateUser({ password: p }); alert(error ? error.message : 'Password changed') } }}>Change password</button> <button onClick={() => sb.auth.signOut()}>Sign out</button></header>
     <main>{tab === 'my' && <MySchedule me={me} codes={codes} outlets={outlets} month={month} setMonth={setMonth} />}{tab === 'tview' && !staff && <TeamView me={me} codes={codes} outlets={outlets} month={month} setMonth={setMonth} />}{tab === 'team' && staff && <Staff key={teamId} me={me} codes={codes} outlets={outlets} teamId={teamId} team={team} month={month} setMonth={setMonth} />}
       {tab === 'outlets' && staff && <Crud key={'o' + teamId} table="sched_outlets" keyF="id" fields={OUT_FIELDS} soft sortable batch="outlets" order="name" teamScoped teamId={teamId} />}
       {tab === 'emps' && staff && <Crud key={'e' + teamId + empFields.length} table="sched_employees" keyF="id" fields={empFields} soft sortable batch="employees" order="emp_no" outlets={outlets} teamScoped teamId={teamId} roles={roles} hideRoles={admin ? null : HIDE_ROLES} selfId={admin ? null : me.id} selfEditable={SELF_EDIT} />}

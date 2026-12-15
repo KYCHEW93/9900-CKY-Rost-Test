@@ -1,6 +1,6 @@
 {
-  "name": "Staff Schedule",
-  "short_name": "Schedule",
+  "name": "RX Schedule",
+  "short_name": "RX Schedule",
   "description": "Staff schedule, date requests and shift change requests",
   "start_url": "./",
   "scope": "./",
