@@ -189,7 +189,7 @@ const hue = (outlets, id) => { const i = outlets.findIndex(o => o.id === id); re
 const showV = (v, outlets) => !v ? '' : v.code || (v.outlet_id ? (outlets.find(o => o.id === v.outlet_id)?.name || '?') : v.in_time ? `${v.in_time}-${v.out_time || ''}` : '')
 const MIN_WEEK_H = (window.SCHED_CONFIG || {}).MIN_WEEK_H || 44 // alert when a FULL Mon-Sun week has fewer net hours than this
 const roleLabel = r => (r === 'employee' ? 'Rx' : r) // display only; the stored role value stays 'employee'
-const APP_VERSION = 'v2.1.3' // shown below the Sign in card. Change it here for each release (config.js is not used for this)
+const APP_VERSION = 'v2.2.0' // shown below the Sign in card. Change it here for each release (config.js is not used for this)
 const IDLE_MIN = (window.SCHED_CONFIG || {}).IDLE_MIN || 10 // auto sign-out after this many minutes without activity
 const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const MONS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
@@ -208,6 +208,23 @@ const fmtDT = t => { if (!t) return ''; const d = new Date(t), p = n => String(n
 // who asked first for the same date (hard off / prefer off only): rank 1 = earliest request
 const markRanks = rows => { const g = {}; rows.filter(r => r.kind === 'H' || r.kind === 'o').forEach(r => (g[r.day] = g[r.day] || []).push(r))
   const out = {}; Object.values(g).forEach(l => { l.sort((a, b) => new Date(a.marked_at) - new Date(b.marked_at)); l.forEach((r, i) => { out[r.employee_id + '|' + r.day] = { rank: i + 1, total: l.length } }) }); return out }
+// name filter (search box + tick-list). f = { q: 'text', hidden: [ids that are un-ticked] }
+const matchP = (id, nm, f) => !f.hidden.includes(id) && String(nm || '').toLowerCase().includes(f.q.trim().toLowerCase())
+function NameFilter({ people, f, setF, shownCount }) {
+  const active = !!f.q.trim() || f.hidden.length > 0
+  const ticked = people.filter(p => !f.hidden.includes(p.id)).length
+  const toggle = id => setF({ ...f, hidden: f.hidden.includes(id) ? f.hidden.filter(x => x !== id) : [...f.hidden, id] })
+  return (<div className="card" style={{ padding: '6px 10px' }}>
+    <input placeholder="🔍 search name" value={f.q} onChange={e => setF({ ...f, q: e.target.value })} style={{ width: 170 }} />{' '}
+    <details style={{ display: 'inline-block', position: 'relative', verticalAlign: 'middle' }}><summary style={{ cursor: 'pointer' }}>👥 Choose people ({ticked}/{people.length})</summary>
+      <div style={{ position: 'absolute', zIndex: 30, background: '#fff', border: '1px solid #bbb', borderRadius: 6, padding: 8, minWidth: 240, maxHeight: 280, overflow: 'auto', boxShadow: '0 4px 12px rgba(0,0,0,.2)' }}>
+        <button className="btn alt sm" onClick={() => setF({ ...f, hidden: [] })}>Select all</button>{' '}<button className="btn alt sm" onClick={() => setF({ ...f, hidden: people.map(p => p.id) })}>Clear all</button>
+        {people.map(p => <label key={p.id} style={{ display: 'block', margin: '3px 0' }}><input type="checkbox" checked={!f.hidden.includes(p.id)} onChange={() => toggle(p.id)} /> {p.name}</label>)}
+      </div></details>{' '}
+    {active && <><small>Showing {shownCount} of {people.length}</small>{' '}<button className="btn alt sm" onClick={() => setF({ q: '', hidden: [] })}>Clear filter</button></>}
+    {active && shownCount === 0 && <span className="err" style={{ marginLeft: 8 }}>No one matches the filter.</span>}
+  </div>)
+}
 // collapsible card: click the heading to fold / unfold. The open/closed choice is kept while you stay signed in (cleared on sign-out).
 const readOpen = id => { try { return (JSON.parse(sessionStorage.getItem('sched_collapsed') || '{}'))[id] !== false } catch (e) { return true } }
 function Sec({ id, title, count, note, cls = 'card scroll', off, children }) {
@@ -218,9 +235,9 @@ function Sec({ id, title, count, note, cls = 'card scroll', off, children }) {
     {off ? <b>{title}</b> : <b role="button" tabIndex={0} aria-expanded={open} onClick={toggle} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle() } }} style={{ cursor: 'pointer', userSelect: 'none' }}>{open ? '▾' : '▸'} {title}{count != null ? ` (${count})` : ''}</b>}
     {shown && <> {note}{children}</>}</div>)
 }
-function MarkList({ rows, month, nameOf, meId, collapsible }) {
+function MarkList({ rows, month, nameOf, meId, collapsible, showId }) {
   const [clash, setClash] = useState(false); const rk = markRanks(rows)
-  const list = rows.filter(r => r.kind !== 'L').sort((a, b) => a.day - b.day || new Date(a.marked_at) - new Date(b.marked_at)).filter(r => !clash || (rk[r.employee_id + '|' + r.day]?.total > 1))
+  const list = rows.filter(r => r.kind !== 'L').sort((a, b) => a.day - b.day || new Date(a.marked_at) - new Date(b.marked_at)).filter(r => !clash || (rk[r.employee_id + '|' + r.day]?.total > 1)).filter(r => !showId || showId(r.employee_id))
   return (<Sec id="marks" title="Requested dates this month" off={!collapsible} note={<small>(everyone can see these; earlier request = higher priority)</small>}>{' '}
     <label style={{ display: 'inline' }}><input type="checkbox" checked={clash} onChange={e => setClash(e.target.checked)} /> only dates requested by 2+ people</label>
     <table><thead><tr><th>Date</th><th>Employee</th><th>Request</th><th>Marked on</th><th>Order</th></tr></thead>
@@ -351,7 +368,7 @@ function MySchedule({ me, codes, outlets, month, setMonth }) {
 
 function TeamView({ me, codes, outlets, month, setMonth }) {
   const [team, setTeam] = useState([]); const [shifts, setShifts] = useState({}); const [marks, setMarks] = useState({})
-  const [confirmed, setConfirmed] = useState(false); const [edit, setEdit] = useState(null); const [sent, setSent] = useState(''); const [markRows, setMarkRows] = useState([])
+  const [confirmed, setConfirmed] = useState(false); const [edit, setEdit] = useState(null); const [sent, setSent] = useState(''); const [markRows, setMarkRows] = useState([]); const [nf, setNf] = useState({ q: '', hidden: [] })
   const load = useCallback(async () => {
     const { data: t } = await sb.from('sched_team').select('*').order('sort_order'); setTeam(t || [])
     const { data: m } = await sb.from('sched_months').select('status').eq('month', month).eq('team_id', me.team_id).maybeSingle(); setConfirmed(m?.status === 'confirmed')
@@ -361,6 +378,7 @@ function TeamView({ me, codes, outlets, month, setMonth }) {
   useEffect(() => { load() }, [load])
   const send = async (v, reason) => { const { error } = await sb.rpc('sched_request_change', { p_month: month, p_day: edit.d, p_new: v, p_reason: reason, p_employee: edit.e.id }); if (error) throw error
     setEdit(null); setSent('Request sent to your superior for approval.'); load() }
+  const fpass = id => matchP(id, team.find(t => t.id === id)?.name, nf); const vTeam = team.filter(e => fpass(e.id))
   const days = Array.from({ length: dim(month) }, (_, i) => i + 1)
   const BG = { H: '#f4b6b1', o: '#ffe08a', w: '#c6efce' }; const mr = Object.fromEntries(markRows.map(r => [r.employee_id + '|' + r.day, r]))
   return (<>
@@ -368,13 +386,14 @@ function TeamView({ me, codes, outlets, month, setMonth }) {
       <span className={'tag ' + (confirmed ? 'approved' : 'pending')}>{confirmed ? 'Confirmed – click a cell to request a change (e.g. a swap)' : 'Not published yet – showing everyone\'s marked dates only'}</span>
       {sent && <span className="tag approved" style={{ marginLeft: 8 }}>{sent}</span>}
     </MonthBar>
+    <NameFilter people={team.map(e => ({ id: e.id, name: e.name }))} f={nf} setF={setNf} shownCount={vTeam.length} />
     <div className="card gridwrap"><table><thead><tr><th className="sticky">Name</th>{days.map(d => { const dw = dowOf(month, d); return <th key={d} className={dw >= 5 ? 'we' : ''} style={dw === 0 ? { borderLeft: '3px solid #1f4e79' } : {}}>{d}<br /><small>{DOW[dw]}</small></th> })}</tr></thead>
-      <tbody>{team.map(e => <tr key={e.id}><td className="sticky">{e.id === me.id ? <b>{e.name} (me)</b> : e.name}</td>{days.map(d => { const k = e.id + '|' + d, sh = shifts[k], m = marks[k], dw = dowOf(month, d)
+      <tbody>{vTeam.map(e => <tr key={e.id}><td className="sticky">{e.id === me.id ? <b>{e.name} (me)</b> : e.name}</td>{days.map(d => { const k = e.id + '|' + d, sh = shifts[k], m = marks[k], dw = dowOf(month, d)
         const st = { ...(dw === 0 ? { borderLeft: '3px solid #1f4e79' } : {}), ...(dw >= 5 ? { boxShadow: 'inset 0 0 0 2px #f5a04a' } : {}),
           ...(sh?.outlet_id ? { background: `hsl(${hue(outlets, sh.outlet_id)},70%,85%)` } : sh?.code ? { background: '#c6efce' } : m ? { background: BG[m] } : dw >= 5 ? { background: '#fff1e0' } : {}) }
         return <td key={d} className={confirmed ? 'c' : ''} style={st} title={m ? `${MARK[m]} – marked ${fmtDT(mr[k]?.marked_at)}` : ''} onClick={() => confirmed && setEdit({ e, d })}>{confirmed ? <>{showV(sh, outlets)}<OddT s={sh} outlets={outlets} /></> : (m || '')}</td> })}</tr>)}</tbody></table>
       <small>H = hard off, o = prefer off, w = prefer work. Orange = weekend, blue line = Monday.</small></div>
-    <MarkList rows={markRows} month={month} nameOf={id => team.find(t => t.id === id)?.name || '?'} meId={me.id} />
+    <MarkList rows={markRows} month={month} nameOf={id => team.find(t => t.id === id)?.name || '?'} meId={me.id} showId={fpass} />
     {edit && <DayEditor title={`${edit.e.id === me.id ? 'My' : edit.e.name + '’s'} shift – ${edit.d}/${month}`} init={shifts[edit.e.id + '|' + edit.d]} codes={codes} outlets={outlets} needReason
       note={edit.e.id === me.id ? null : `This will be sent to the superior as a change made on behalf of ${edit.e.name} by you. It only applies once approved.`} onSave={send} onClose={() => setEdit(null)} />}
   </>)
@@ -384,7 +403,7 @@ function Staff({ me, codes, outlets, teamId, team, month, setMonth }) {
   const [all, setAll] = useState([]); const [shifts, setShifts] = useState({}); const [marks, setMarks] = useState({})
   const [changes, setChanges] = useState([]); const [confirmed, setConfirmed] = useState(false); const [tool, setTool] = useState('shift'); const [maxRun, setMaxRun] = useState(4)
   const [edit, setEdit] = useState(null); const [notes, setNotes] = useState({}); const [busy, setBusy] = useState(false)
-  const [hf, setHf] = useState({ emp: '', status: '', behalf: false, q: '' }); const [allMonths, setAllMonths] = useState(false); const [markRows, setMarkRows] = useState([])
+  const [nf, setNf] = useState({ q: '', hidden: [] }); const [hf, setHf] = useState({ emp: '', status: '', behalf: false, q: '' }); const [allMonths, setAllMonths] = useState(false); const [markRows, setMarkRows] = useState([])
   const load = useCallback(async () => {
     const { data: e } = await sb.from('sched_employees').select('*').eq('team_id', teamId).order('sort_order').order('emp_no'); setAll(e || []); const ids = new Set((e || []).map(x => x.id))
     const { data: s } = await sb.from('sched_shifts').select('*').eq('month', month); setShifts(keyMap((s || []).filter(r => ids.has(r.employee_id)), r => r))
@@ -396,6 +415,7 @@ function Staff({ me, codes, outlets, teamId, team, month, setMonth }) {
   useEffect(() => { load() }, [load])
   const emps = all.filter(e => e.active && e.in_schedule)
   const name = id => all.find(e => e.id === id)?.name || '?'
+  const fpass = id => matchP(id, name(id), nf); const vEmps = emps.filter(e => fpass(e.id)); const nfOn = !!nf.q.trim() || nf.hidden.length > 0
   const mrow = Object.fromEntries(markRows.map(r => [r.employee_id + '|' + r.day, r]))
   const prev = Object.fromEntries(Object.entries(shifts).filter(([, s]) => s.outlet_id).map(([k, s]) => [k, s.outlet_id]))
   const fixed = {}; emps.forEach(e => (e.off_days || []).forEach(dw => { for (let d = 1; d <= dim(month); d++) if (dowOf(month, d) === dw) fixed[e.id + '|' + d] = 'H' }))
@@ -462,7 +482,7 @@ function Staff({ me, codes, outlets, teamId, team, month, setMonth }) {
     await exportCPRMS({ month, superiorNo: sup?.emp_no || '', employees: emps, shifts, outlets: ao || outlets }) }
   const decide = async (id, ok) => { const { error } = await sb.rpc('sched_decide_change', { p_id: id, p_approve: ok, p_note: notes[id] || null }); if (error) alert(error.message); load() }
   const pending = changes.filter(r => r.status === 'pending'), history = changes.filter(r => r.status !== 'pending')
-  const shown = history.filter(r => (!hf.emp || r.employee_id === hf.emp) && (!hf.status || r.status === hf.status) && (!hf.behalf || (r.requested_by && r.requested_by !== r.employee_id))
+  const shown = history.filter(r => fpass(r.employee_id) && (!hf.emp || r.employee_id === hf.emp) && (!hf.status || r.status === hf.status) && (!hf.behalf || (r.requested_by && r.requested_by !== r.employee_id))
     && (!hf.q || ((r.reason || '') + ' ' + (r.decision_note || '')).toLowerCase().includes(hf.q.toLowerCase())))
   const delHist = async ids => { if (!ids.length || !confirm(`Permanently delete ${ids.length} history record(s)? The schedule itself is not changed.`)) return
     const { error } = await sb.from('sched_change_requests').delete().in('id', ids); if (error) alert(error.message); load() }
@@ -489,24 +509,25 @@ function Staff({ me, codes, outlets, teamId, team, month, setMonth }) {
     <div className="card" style={{ padding: '6px 10px' }}><small>Outlets:</small> {outlets.map(o => <span key={o.id} className="tag" style={{ background: `hsl(${hue(outlets, o.id)},70%,85%)`, marginRight: 4 }}>{o.name}</span>)}</div>
     {gaps.length > 0 && <details open className="alert"><summary><b>⚠ {gaps.length} outlet-day(s) have nobody assigned</b> <small>(days ticked "Optional on" are not counted)</small></summary>
       <ul style={{ margin: '4px 0', maxHeight: 150, overflow: 'auto' }}>{byOutlet.map(x => <li key={x.o.id}><b>{x.o.name}</b>: {x.days.map(d => `${d} ${DOW[dowOf(month, d)]}`).join(', ')}</li>)}</ul></details>}
+    <NameFilter people={emps.map(e => ({ id: e.id, name: e.name }))} f={nf} setF={setNf} shownCount={vEmps.length} />
     <div className="card gridwrap"><table><thead><tr><th className="sticky">Name</th>{days.map(d => { const dw = dowOf(month, d); return <th key={d} className={dw >= 5 ? 'we' : ''} style={dw === 0 ? { borderLeft: '3px solid #1f4e79' } : {}}>{d}<br /><small>{DOW[dw]}</small><div title={gapDays[d] ? gaps.filter(g => g.d === d).map(g => g.o.name).join(', ') : undefined} style={{ fontSize: 10, lineHeight: 1.1, color: '#b3261e', cursor: gapDays[d] ? 'help' : undefined }}>{gapDays[d] ? '⚠' + gapDays[d] : '\u00a0'}</div></th> })}</tr></thead>
-      <tbody>{emps.map(e => <tr key={e.id}><td className="sticky">{e.name}{e.role === 'locum' && <span className="tag" style={{ marginLeft: 4 }}>locum</span>}</td>{days.map(d => { const k = e.id + '|' + d, s = shifts[k], m = marks[k], dw = dowOf(month, d), fo = fixed[k] && !m
+      <tbody>{vEmps.map(e => <tr key={e.id}><td className="sticky">{e.name}{e.role === 'locum' && <span className="tag" style={{ marginLeft: 4 }}>locum</span>}</td>{days.map(d => { const k = e.id + '|' + d, s = shifts[k], m = marks[k], dw = dowOf(month, d), fo = fixed[k] && !m
         const st = { ...(dw === 0 ? { borderLeft: '3px solid #1f4e79' } : {}), ...(dw >= 5 ? { boxShadow: 'inset 0 0 0 2px #f5a04a' } : {}),
           ...(s?.outlet_id ? { background: `hsl(${hue(outlets, s.outlet_id)},70%,85%)` } : s?.code ? { background: '#c6efce' } : m === 'H' ? { background: '#f4b6b1' } : fo ? { background: '#d9d9d9' } : dw >= 5 ? { background: '#fff1e0' } : {}) }
         return <td key={d} className="c" onClick={() => click(e, d)} style={st} title={m ? `${MARK[m]} – marked ${fmtDT(mrow[k]?.marked_at)}` : ''}>{showV(s, outlets) || (fo ? 'OFF' : '')}{m && <sup style={{ color: '#b3261e' }}> {m}</sup>}<OddT s={s} outlets={outlets} /></td> })}</tr>)}</tbody>
         <tfoot><tr><td className="sticky">Uncovered outlets</td>{days.map(d => <td key={d} title={gaps.filter(g => g.d === d).map(g => g.o.name).join(', ')} style={gapDays[d] ? { background: '#f4b6b1', fontWeight: 'bold', color: '#7a0b05' } : {}}>{gapDays[d] || ''}</td>)}</tr></tfoot></table>
       <small>Orange = weekend, blue line = Monday (new week), grey OFF = fixed weekday off. A small time under an outlet = hours differ from that outlet's default.</small></div>
-    <MarkList rows={markRows} month={month} nameOf={name} meId={me.id} collapsible />
+    <MarkList rows={markRows} month={month} nameOf={name} meId={me.id} collapsible showId={fpass} />
     <Sec id="hours" title="Work hours" note={<small>(weeks run Mon–Sun · net hours = In to Out minus break: over 5h = 30 min, over 10h = 1 h · leave days count 0 · red = full week under {MIN_WEEK_H}h, amber = shift count differs from the weekly standard · locums are exempt from both)</small>}>
       {lowH.length > 0 ? <div className="alert"><b>⚠ {lowH.length} full week(s) under {MIN_WEEK_H}h</b> <small>(partial weeks are ignored)</small><ul style={{ margin: '4px 0', maxHeight: 160, overflow: 'auto' }}>{lowH.map((m, n) => <li key={n}>{m}</li>)}</ul></div>
         : emps.length > 0 && Object.keys(shifts).length > 0 && <div className="tag approved">All full weeks reach {MIN_WEEK_H}h</div>}
       {Object.values(shifts).some(x => isShift(x) && !netHours(x.in_time, x.out_time)) && <div className="err">Some shifts have no valid In/Out times and count as 0h. Set times on the Outlets tab, or edit the cell.</div>}
       <table><thead><tr><th>Name</th>{W.map((w, i) => <th key={i}>Week {i + 1}<br /><small>{D[w.idx[0]].d}{w.idx.length > 1 ? '–' + D[w.idx[w.idx.length - 1]].d : ''} {MONS[+month.slice(5) - 1]}{w.full ? '' : ' (partial)'}</small></th>)}<th>Month total</th></tr></thead>
-        <tbody>{emps.map(e => { const wk = W.map(w => { const r = w.idx.map(i => shifts[e.id + '|' + D[i].d]).filter(isShift); return { n: r.length, h: r.reduce((a, x) => a + netHours(x.in_time, x.out_time), 0) } })
+        <tbody>{vEmps.map(e => { const wk = W.map(w => { const r = w.idx.map(i => shifts[e.id + '|' + D[i].d]).filter(isShift); return { n: r.length, h: r.reduce((a, x) => a + netHours(x.in_time, x.out_time), 0) } })
           const w_ = (i, x, e) => (e.role === 'locum' ? {} : W[i].full && x.h < MIN_WEEK_H ? { background: '#f4b6b1', fontWeight: 'bold' } : x.n !== W[i].T ? { background: '#fff3cd' } : {})
           const tn = wk.reduce((a, x) => a + x.n, 0), th = wk.reduce((a, x) => a + x.h, 0)
           return <tr key={e.id}><td>{e.name}{e.role === 'locum' && <span className="tag" style={{ marginLeft: 4 }}>locum</span>}</td>{wk.map((x, i) => <td key={i} title={`Standard: ${W[i].T} shift(s)`} style={w_(i, x, e)}>{fmtH(x.h)} <small>({x.n})</small></td>)}<td><b>{fmtH(th)}</b> <small>({tn})</small></td></tr> })}
-          <tr><th>All staff</th>{W.map((w, i) => { const r = emps.flatMap(e => w.idx.map(x => shifts[e.id + '|' + D[x].d]).filter(isShift)); return <th key={i}>{fmtH(r.reduce((a, x) => a + netHours(x.in_time, x.out_time), 0))} <small>({r.length})</small></th> })}
+          <tr><th>All staff{nfOn && <><br /><small>(whole team)</small></>}</th>{W.map((w, i) => { const r = emps.flatMap(e => w.idx.map(x => shifts[e.id + '|' + D[x].d]).filter(isShift)); return <th key={i}>{fmtH(r.reduce((a, x) => a + netHours(x.in_time, x.out_time), 0))} <small>({r.length})</small></th> })}
             <th>{fmtH(Object.values(shifts).filter(x => isShift(x) && emps.some(e => e.id === x.employee_id)).reduce((a, x) => a + netHours(x.in_time, x.out_time), 0))}</th></tr></tbody></table></Sec>
     {V.I.length > 0 && <Sec id="issues" cls="card" title="Issues to review" count={V.I.filter(i => i.l !== 's').length}><ul style={{ margin: '6px 0', maxHeight: 180, overflow: 'auto' }}>{V.I.filter(i => i.l !== 's').slice(0, 60).map((i, n) => <li key={n}>{i.l === 'h' ? '🔴 ' : '🟠 '}{i.msg}</li>)}</ul></Sec>}
     {edit && <DayEditor title={`${edit.e.name} – ${edit.d}/${month}`} init={shifts[edit.e.id + '|' + edit.d]} codes={codes} outlets={outlets} onSave={saveEdit} onClose={() => setEdit(null)} />}

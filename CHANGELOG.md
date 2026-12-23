@@ -8,6 +8,24 @@ Legend: **Added** new things · **Changed** existing behaviour · **Fixed** bugs
 
 ---
 
+## v2.2.0 – 2026-12-15
+
+### Added
+- **Name filter** on the Team schedule tab and the Team view tab: a search box (type part of a name) plus a "Choose people" tick-list (Select all / Clear all). A "Showing X of Y" count and a "Clear filter" button appear while a filter is on.
+  - Team schedule: one shared filter controls the schedule grid, Work hours, Requested dates this month and History (approved / rejected).
+  - Team view: controls the schedule grid and Requested dates this month.
+  - It only changes what is shown. The "Uncovered outlets" row, the ⚠ alerts, Issues to review, Pending change requests and the "All staff" hour totals still use the whole team (the totals row is labelled "(whole team)" while a filter is on).
+  - "Order" in Requested dates (#1 of 3) is still worked out across everyone, so ranks do not change when you filter.
+  - The filter resets when you switch tab or team. On History, "Delete all shown" (admin) only affects the rows currently shown.
+
+### Database
+- None.
+
+### Files to re-upload
+- `index.html`
+
+---
+
 ## v2.1.3 – 2026-12-15
 
 ### Changed
