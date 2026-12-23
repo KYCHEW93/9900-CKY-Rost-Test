@@ -1,10 +1,37 @@
 # RX Schedule – Changelog
 
-Newest version first. To release a new version: (1) change `APP_VERSION` in `config.js`,
-(2) change the fallback in `index.html` (search for `APP_VERSION`), (3) add an entry here.
-Version numbering: MAJOR.MINOR.PATCH – e.g. v2.1.0 for a new feature, v2.0.2 for a small fix or wording change.
+Newest version first. To release a new version: (1) change `APP_VERSION` near the top of the script in `index.html`
+(search for `APP_VERSION`), (2) add an entry here. `config.js` does not need to be touched or re-uploaded.
+Version numbering: MAJOR.MINOR.PATCH – e.g. v2.2.0 for a new feature, v2.1.4 for a small fix or wording change.
 
 Legend: **Added** new things · **Changed** existing behaviour · **Fixed** bugs · **Database** SQL to run in Supabase
+
+---
+
+## v2.1.3 – 2026-12-15
+
+### Changed
+- The version number now lives only in `index.html` (`APP_VERSION`). It was removed from `config.js`, so a normal release means uploading `index.html` alone.
+  If your live `config.js` still has an `APP_VERSION` line, it is ignored and can stay or be deleted.
+
+### Database
+- None.
+
+### Files to re-upload
+- `index.html`
+
+---
+
+## v2.1.2 – 2026-12-15
+
+### Changed
+- Team schedule: hovering the red ⚠ icon under a date now shows which outlet(s) are uncovered that day, the same as hovering the day's cell in the "Uncovered outlets" row at the bottom.
+
+### Database
+- None.
+
+### Files to re-upload
+- `index.html`, `config.js`
 
 ---
 

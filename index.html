@@ -189,7 +189,7 @@ const hue = (outlets, id) => { const i = outlets.findIndex(o => o.id === id); re
 const showV = (v, outlets) => !v ? '' : v.code || (v.outlet_id ? (outlets.find(o => o.id === v.outlet_id)?.name || '?') : v.in_time ? `${v.in_time}-${v.out_time || ''}` : '')
 const MIN_WEEK_H = (window.SCHED_CONFIG || {}).MIN_WEEK_H || 44 // alert when a FULL Mon-Sun week has fewer net hours than this
 const roleLabel = r => (r === 'employee' ? 'Rx' : r) // display only; the stored role value stays 'employee'
-const APP_VERSION = (window.SCHED_CONFIG || {}).APP_VERSION || 'v2.1.1' // shown below the Sign in card; change in config.js (or here)
+const APP_VERSION = 'v2.1.3' // shown below the Sign in card. Change it here for each release (config.js is not used for this)
 const IDLE_MIN = (window.SCHED_CONFIG || {}).IDLE_MIN || 10 // auto sign-out after this many minutes without activity
 const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const MONS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
@@ -489,7 +489,7 @@ function Staff({ me, codes, outlets, teamId, team, month, setMonth }) {
     <div className="card" style={{ padding: '6px 10px' }}><small>Outlets:</small> {outlets.map(o => <span key={o.id} className="tag" style={{ background: `hsl(${hue(outlets, o.id)},70%,85%)`, marginRight: 4 }}>{o.name}</span>)}</div>
     {gaps.length > 0 && <details open className="alert"><summary><b>⚠ {gaps.length} outlet-day(s) have nobody assigned</b> <small>(days ticked "Optional on" are not counted)</small></summary>
       <ul style={{ margin: '4px 0', maxHeight: 150, overflow: 'auto' }}>{byOutlet.map(x => <li key={x.o.id}><b>{x.o.name}</b>: {x.days.map(d => `${d} ${DOW[dowOf(month, d)]}`).join(', ')}</li>)}</ul></details>}
-    <div className="card gridwrap"><table><thead><tr><th className="sticky">Name</th>{days.map(d => { const dw = dowOf(month, d); return <th key={d} className={dw >= 5 ? 'we' : ''} style={dw === 0 ? { borderLeft: '3px solid #1f4e79' } : {}}>{d}<br /><small>{DOW[dw]}</small><div style={{ fontSize: 10, lineHeight: 1.1, color: '#b3261e' }}>{gapDays[d] ? '⚠' + gapDays[d] : '\u00a0'}</div></th> })}</tr></thead>
+    <div className="card gridwrap"><table><thead><tr><th className="sticky">Name</th>{days.map(d => { const dw = dowOf(month, d); return <th key={d} className={dw >= 5 ? 'we' : ''} style={dw === 0 ? { borderLeft: '3px solid #1f4e79' } : {}}>{d}<br /><small>{DOW[dw]}</small><div title={gapDays[d] ? gaps.filter(g => g.d === d).map(g => g.o.name).join(', ') : undefined} style={{ fontSize: 10, lineHeight: 1.1, color: '#b3261e', cursor: gapDays[d] ? 'help' : undefined }}>{gapDays[d] ? '⚠' + gapDays[d] : '\u00a0'}</div></th> })}</tr></thead>
       <tbody>{emps.map(e => <tr key={e.id}><td className="sticky">{e.name}{e.role === 'locum' && <span className="tag" style={{ marginLeft: 4 }}>locum</span>}</td>{days.map(d => { const k = e.id + '|' + d, s = shifts[k], m = marks[k], dw = dowOf(month, d), fo = fixed[k] && !m
         const st = { ...(dw === 0 ? { borderLeft: '3px solid #1f4e79' } : {}), ...(dw >= 5 ? { boxShadow: 'inset 0 0 0 2px #f5a04a' } : {}),
           ...(s?.outlet_id ? { background: `hsl(${hue(outlets, s.outlet_id)},70%,85%)` } : s?.code ? { background: '#c6efce' } : m === 'H' ? { background: '#f4b6b1' } : fo ? { background: '#d9d9d9' } : dw >= 5 ? { background: '#fff1e0' } : {}) }
