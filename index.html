@@ -52,7 +52,7 @@ label{display:block}td label{display:inline}.rz{position:absolute;right:0;top:0;
 <script src="config.js"></script>
 </head><body><div id="root">Loading…</div>
 <script type="text/babel">
-const { useEffect, useState, useCallback } = React
+const { useEffect, useState, useCallback, useRef } = React
 // Your Supabase details live in config.js (next to this file), so this file can be replaced freely.
 const CFG = window.SCHED_CONFIG || {}
 if (!CFG.SUPABASE_URL || !CFG.SUPABASE_ANON_KEY || /YOUR-/.test(CFG.SUPABASE_URL + CFG.SUPABASE_ANON_KEY)) {
@@ -189,7 +189,7 @@ const hue = (outlets, id) => { const i = outlets.findIndex(o => o.id === id); re
 const showV = (v, outlets) => !v ? '' : v.code || (v.outlet_id ? (outlets.find(o => o.id === v.outlet_id)?.name || '?') : v.in_time ? `${v.in_time}-${v.out_time || ''}` : '')
 const MIN_WEEK_H = (window.SCHED_CONFIG || {}).MIN_WEEK_H || 44 // alert when a FULL Mon-Sun week has fewer net hours than this
 const roleLabel = r => (r === 'employee' ? 'Rx' : r) // display only; the stored role value stays 'employee'
-const APP_VERSION = 'v2.2.0' // shown below the Sign in card. Change it here for each release (config.js is not used for this)
+const APP_VERSION = 'v2.3.0' // shown below the Sign in card. Change it here for each release (config.js is not used for this)
 const IDLE_MIN = (window.SCHED_CONFIG || {}).IDLE_MIN || 10 // auto sign-out after this many minutes without activity
 const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const MONS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
@@ -403,6 +403,7 @@ function Staff({ me, codes, outlets, teamId, team, month, setMonth }) {
   const [all, setAll] = useState([]); const [shifts, setShifts] = useState({}); const [marks, setMarks] = useState({})
   const [changes, setChanges] = useState([]); const [confirmed, setConfirmed] = useState(false); const [tool, setTool] = useState('shift'); const [maxRun, setMaxRun] = useState(4)
   const [edit, setEdit] = useState(null); const [notes, setNotes] = useState({}); const [busy, setBusy] = useState(false)
+  const [undo, setUndo] = useState([]); const undoRef = useRef(null)   // undo history (shift edits + Auto-generate), newest last, max 20; per month
   const [nf, setNf] = useState({ q: '', hidden: [] }); const [hf, setHf] = useState({ emp: '', status: '', behalf: false, q: '' }); const [allMonths, setAllMonths] = useState(false); const [markRows, setMarkRows] = useState([])
   const load = useCallback(async () => {
     const { data: e } = await sb.from('sched_employees').select('*').eq('team_id', teamId).order('sort_order').order('emp_no'); setAll(e || []); const ids = new Set((e || []).map(x => x.id))
@@ -432,6 +433,35 @@ function Staff({ me, codes, outlets, teamId, team, month, setMonth }) {
   const nextFor = (e, d, cur) => { const al = alw(e); if (cur) return al[al.indexOf(cur) + 1]
     const used = new Set(emps.map(q => shifts[q.id + '|' + d]?.outlet_id).filter(Boolean)); return al.find(id => !used.has(id)) || al[0] }
 
+  const shortName = e => String(e.name || '').split(' ')[0]
+  const pushUndo = en => setUndo(u => [...u.slice(-19), en])
+  useEffect(() => { setUndo([]) }, [month, teamId])
+  const doUndo = async () => {
+    const en = undo[undo.length - 1]; if (!en || busy) return
+    setBusy(true)
+    try {
+      if (en.cells) for (const c of en.cells) {
+        const r = c.row ? await sb.from('sched_shifts').upsert(c.row) : await sb.from('sched_shifts').delete().match({ month: en.month, employee_id: c.employee_id, day: c.day })
+        if (r.error) throw r.error
+      } else {
+        let r = await sb.from('sched_shifts').delete().eq('month', en.month).in('employee_id', en.regIds.length ? en.regIds : ['00000000-0000-0000-0000-000000000000']); if (r.error) throw r.error
+        if (en.rows.length) { r = await sb.from('sched_shifts').insert(en.rows); if (r.error) throw r.error }
+      }
+      setUndo(u => u.slice(0, -1))
+    } catch (err) { alert('Could not undo: ' + (err.message || err)) }
+    setBusy(false); load()
+  }
+  undoRef.current = doUndo
+  useEffect(() => {   // Ctrl+Z / Cmd+Z (ignored while typing in a box or while a dialog is open)
+    const h = ev => {
+      if (!(ev.ctrlKey || ev.metaKey) || ev.shiftKey || ev.altKey || String(ev.key).toLowerCase() !== 'z') return
+      const t = ev.target, tag = t && t.tagName; if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return
+      if (document.querySelector('.modal, .overlay, [role="dialog"]')) return
+      ev.preventDefault(); undoRef.current && undoRef.current()
+    }
+    window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h)
+  }, [])
+
   const generate = async () => {
     if (!outlets.length || !emps.length) return alert('Add outlets and employees (with "In schedule" = true) first.')
     if (Object.keys(shifts).length && !confirm('Replace the current draft? Locked (L) shifts and all locum shifts are kept.')) return
@@ -440,10 +470,11 @@ function Staff({ me, codes, outlets, teamId, team, month, setMonth }) {
     Object.keys(prev).forEach(k => { if (loc.has(k.split('|')[0])) lock[k] = 'L' }) // locum shifts stay exactly where you put them
     const best = makeScheduler({ ...ctx, req: { ...reqAll, ...lock } }).gen()
     const rows = Object.entries(best).filter(([k]) => !loc.has(k.split('|')[0])).map(([k, oid]) => { const [id, d] = k.split('|'); return outletRow({ id }, +d, oid) })
-    const regIds = emps.filter(e => e.role !== 'locum').map(e => e.id)
+    const regIds = emps.filter(e => e.role !== 'locum').map(e => e.id); const before = Object.values(shifts).filter(x => regIds.includes(x.employee_id))
     let dq = sb.from('sched_shifts').delete().eq('month', month).in('employee_id', regIds.length ? regIds : ['00000000-0000-0000-0000-000000000000']) // this team's regular staff only
-    let r = await dq; if (r.error) alert(r.error.message)
-    if (rows.length) { r = await sb.from('sched_shifts').insert(rows); if (r.error) alert(r.error.message) }
+    let r = await dq; let ok = !r.error; if (r.error) alert(r.error.message)
+    if (rows.length) { r = await sb.from('sched_shifts').insert(rows); if (r.error) { ok = false; alert(r.error.message) } }
+    if (ok) pushUndo({ label: 'Auto-generate', month, regIds, rows: before })
     setBusy(false); load()
   }
   const click = async (e, d) => {
@@ -460,15 +491,18 @@ function Staff({ me, codes, outlets, teamId, team, month, setMonth }) {
       if (!r.error && tool === 'H' && cur) await delShift()
       if (!r.error && tool === 'L' && !cur?.outlet_id) { const n = nextFor(e, d, null); if (n) await sb.from('sched_shifts').upsert(outletRow(e, d, n)) }
     }
-    if (r?.error) alert(r.error.message); load()
+    if (r?.error) alert(r.error.message)
+    else if ((tool === 'shift' || (tool === 'off' && cur)) ) pushUndo({ label: shortName(e) + ' · ' + d, month, cells: [{ employee_id: e.id, day: d, row: cur || null }] })
+    load()
   }
   const saveEdit = async v => {
-    const { e, d } = edit; const empty = !v.outlet_id && !v.code && !v.in_time
+    const { e, d } = edit; const empty = !v.outlet_id && !v.code && !v.in_time; const prevRow = shifts[e.id + '|' + d] || null
     const r = empty ? await sb.from('sched_shifts').delete().match({ month, employee_id: e.id, day: d }) : await sb.from('sched_shifts').upsert({ month, employee_id: e.id, day: d, ...v })
-    if (r.error) throw r.error; setEdit(null); load()
+    if (r.error) throw r.error; pushUndo({ label: shortName(e) + ' · ' + d, month, cells: [{ employee_id: e.id, day: d, row: prevRow }] }); setEdit(null); load()
   }
   const setStatus = async s => {
     if (s === 'confirmed' && !confirm(`Confirm ${month}? ${cnt('h')} hard issue(s), ${cnt('w')} warning(s), ${lowH.length} week(s) under ${MIN_WEEK_H}h, ${gaps.length} uncovered outlet-day(s). Employees will see it and must request approval to change it.`)) return
+    setUndo([])   // a status change makes earlier undo snapshots unsafe
     const { error } = await sb.rpc('sched_set_month', { p_month: month, p_team: teamId, p_status: s }); if (error) alert(error.message); load()
   }
   const download = async () => { // weeks running into next month: use next month's schedule only if it is out (confirmed)
@@ -480,7 +514,7 @@ function Staff({ me, codes, outlets, teamId, team, month, setMonth }) {
     const sup = all.find(e => e.role === 'superior' && e.active)
     if (!sup && !confirm('This team has no superior set, so the "Superior\'s Emp No" cell will be blank. Download anyway?')) return
     await exportCPRMS({ month, superiorNo: sup?.emp_no || '', employees: emps, shifts, outlets: ao || outlets }) }
-  const decide = async (id, ok) => { const { error } = await sb.rpc('sched_decide_change', { p_id: id, p_approve: ok, p_note: notes[id] || null }); if (error) alert(error.message); load() }
+  const decide = async (id, ok) => { setUndo([]); const { error } = await sb.rpc('sched_decide_change', { p_id: id, p_approve: ok, p_note: notes[id] || null }); if (error) alert(error.message); load() }
   const pending = changes.filter(r => r.status === 'pending'), history = changes.filter(r => r.status !== 'pending')
   const shown = history.filter(r => fpass(r.employee_id) && (!hf.emp || r.employee_id === hf.emp) && (!hf.status || r.status === hf.status) && (!hf.behalf || (r.requested_by && r.requested_by !== r.employee_id))
     && (!hf.q || ((r.reason || '') + ' ' + (r.decision_note || '')).toLowerCase().includes(hf.q.toLowerCase())))
@@ -531,6 +565,8 @@ function Staff({ me, codes, outlets, teamId, team, month, setMonth }) {
             <th>{fmtH(Object.values(shifts).filter(x => isShift(x) && emps.some(e => e.id === x.employee_id)).reduce((a, x) => a + netHours(x.in_time, x.out_time), 0))}</th></tr></tbody></table></Sec>
     {V.I.length > 0 && <Sec id="issues" cls="card" title="Issues to review" count={V.I.filter(i => i.l !== 's').length}><ul style={{ margin: '6px 0', maxHeight: 180, overflow: 'auto' }}>{V.I.filter(i => i.l !== 's').slice(0, 60).map((i, n) => <li key={n}>{i.l === 'h' ? '🔴 ' : '🟠 '}{i.msg}</li>)}</ul></Sec>}
     {edit && <DayEditor title={`${edit.e.name} – ${edit.d}/${month}`} init={shifts[edit.e.id + '|' + edit.d]} codes={codes} outlets={outlets} onSave={saveEdit} onClose={() => setEdit(null)} />}
+    {undo.length > 0 && !edit && <button className="btn" disabled={busy} onClick={doUndo} title={'Undo: ' + undo[undo.length - 1].label + ' (Ctrl+Z)'} aria-label={'Undo ' + undo[undo.length - 1].label}
+      style={{ position: 'fixed', right: 16, bottom: 'calc(16px + env(safe-area-inset-bottom, 0px))', zIndex: 40, boxShadow: '0 4px 14px rgba(0,0,0,.35)', padding: '12px 18px', fontSize: 15 }}>↶ Undo <small>({undo.length})</small><br /><small style={{ fontWeight: 'normal' }}>{undo[undo.length - 1].label}</small></button>}
     <Sec id="pending" title="Pending change requests" count={pending.length}>
       <table><tbody>{pending.map(r => <tr key={r.id} style={r.requested_by && r.requested_by !== r.employee_id ? { background: '#fff3cd' } : {}}><td>{name(r.employee_id)}{r.requested_by && r.requested_by !== r.employee_id && <><br /><span className="tag bd">⚠ ON BEHALF – sent by {name(r.requested_by)}</span></>}</td><td>Day {r.day}</td><td>{showV(r.old_value, outlets) || '—'} → {showV(r.new_value, outlets) || 'cleared'}</td>
         <td>{r.reason}</td><td>{r.backdated && <span className="tag bd">back-dated</span>}</td>
