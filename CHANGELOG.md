@@ -8,6 +8,43 @@ Legend: **Added** new things · **Changed** existing behaviour · **Fixed** bugs
 
 ---
 
+## v2.1.1 – 2026-12-15
+
+### Added
+- **Collapsible sections in the Team schedule tab.** Click a heading (▾ / ▸) to fold or unfold:
+  Requested dates this month, Work hours, Issues to review, Pending change requests, History (approved / rejected).
+  - "Issues to review" and "Pending change requests" show their count in the heading, e.g. "Pending change requests (3)", so you can still see what is waiting while folded.
+  - All sections start open. Your open/closed choices are kept while you stay signed in (including switching tabs and refreshing) and reset after sign-out.
+  - The "Requested dates this month" card on the Team view tab (Rx / locum view) is not collapsible.
+
+### Database
+- None.
+
+### Files to re-upload
+- `index.html`, `config.js`
+
+---
+
+## v2.1.0 – 2026-12-15
+
+### Added
+- **Daily email digest of pending change requests.** Sent every day at 9:00 AM Malaysia time.
+  - Each superior receives only their own team's pending requests (Rx name, date, change, reason, days waiting, "on behalf" flag).
+  - No email is sent when a team has nothing pending. Admins and locums do not receive it.
+  - Recipients come from the Employees tab (role = superior, with a team and login email), so no email list needs maintaining.
+
+### Changed
+- Replaces the old optional "instant email per request" setup (`apps_script_email.gs` / `optional_email_alert.sql` were removed from the project; they were never installed).
+
+### Database
+- Run `optional-email-alert/daily_digest.sql` once in the Supabase SQL Editor (after deploying `apps_script_digest.gs`).
+- Setup steps: `optional-email-alert/SETUP_Daily_Digest.md`.
+
+### Files to re-upload
+- `index.html`, `config.js` (version label only; the digest itself runs in Google Apps Script and Supabase, not on your website).
+
+---
+
 ## v2.0.1 – 2026-12-15
 
 ### Added

@@ -189,7 +189,7 @@ const hue = (outlets, id) => { const i = outlets.findIndex(o => o.id === id); re
 const showV = (v, outlets) => !v ? '' : v.code || (v.outlet_id ? (outlets.find(o => o.id === v.outlet_id)?.name || '?') : v.in_time ? `${v.in_time}-${v.out_time || ''}` : '')
 const MIN_WEEK_H = (window.SCHED_CONFIG || {}).MIN_WEEK_H || 44 // alert when a FULL Mon-Sun week has fewer net hours than this
 const roleLabel = r => (r === 'employee' ? 'Rx' : r) // display only; the stored role value stays 'employee'
-const APP_VERSION = (window.SCHED_CONFIG || {}).APP_VERSION || 'v2.0.1' // shown below the Sign in card; change in config.js (or here)
+const APP_VERSION = (window.SCHED_CONFIG || {}).APP_VERSION || 'v2.1.1' // shown below the Sign in card; change in config.js (or here)
 const IDLE_MIN = (window.SCHED_CONFIG || {}).IDLE_MIN || 10 // auto sign-out after this many minutes without activity
 const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const MONS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
@@ -208,17 +208,27 @@ const fmtDT = t => { if (!t) return ''; const d = new Date(t), p = n => String(n
 // who asked first for the same date (hard off / prefer off only): rank 1 = earliest request
 const markRanks = rows => { const g = {}; rows.filter(r => r.kind === 'H' || r.kind === 'o').forEach(r => (g[r.day] = g[r.day] || []).push(r))
   const out = {}; Object.values(g).forEach(l => { l.sort((a, b) => new Date(a.marked_at) - new Date(b.marked_at)); l.forEach((r, i) => { out[r.employee_id + '|' + r.day] = { rank: i + 1, total: l.length } }) }); return out }
-function MarkList({ rows, month, nameOf, meId }) {
+// collapsible card: click the heading to fold / unfold. The open/closed choice is kept while you stay signed in (cleared on sign-out).
+const readOpen = id => { try { return (JSON.parse(sessionStorage.getItem('sched_collapsed') || '{}'))[id] !== false } catch (e) { return true } }
+function Sec({ id, title, count, note, cls = 'card scroll', off, children }) {
+  const [open, setOpen] = useState(() => readOpen(id))
+  const toggle = () => { const v = !open; setOpen(v); try { const m = JSON.parse(sessionStorage.getItem('sched_collapsed') || '{}'); m[id] = v; sessionStorage.setItem('sched_collapsed', JSON.stringify(m)) } catch (e) {} }
+  const shown = off || open
+  return (<div className={cls}>
+    {off ? <b>{title}</b> : <b role="button" tabIndex={0} aria-expanded={open} onClick={toggle} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle() } }} style={{ cursor: 'pointer', userSelect: 'none' }}>{open ? '▾' : '▸'} {title}{count != null ? ` (${count})` : ''}</b>}
+    {shown && <> {note}{children}</>}</div>)
+}
+function MarkList({ rows, month, nameOf, meId, collapsible }) {
   const [clash, setClash] = useState(false); const rk = markRanks(rows)
   const list = rows.filter(r => r.kind !== 'L').sort((a, b) => a.day - b.day || new Date(a.marked_at) - new Date(b.marked_at)).filter(r => !clash || (rk[r.employee_id + '|' + r.day]?.total > 1))
-  return (<div className="card scroll"><b>Requested dates this month</b> <small>(everyone can see these; earlier request = higher priority)</small>{' '}
+  return (<Sec id="marks" title="Requested dates this month" off={!collapsible} note={<small>(everyone can see these; earlier request = higher priority)</small>}>{' '}
     <label style={{ display: 'inline' }}><input type="checkbox" checked={clash} onChange={e => setClash(e.target.checked)} /> only dates requested by 2+ people</label>
     <table><thead><tr><th>Date</th><th>Employee</th><th>Request</th><th>Marked on</th><th>Order</th></tr></thead>
       <tbody>{list.map(r => { const k = rk[r.employee_id + '|' + r.day], c = k && k.total > 1
         return <tr key={r.employee_id + '|' + r.day} style={c ? { background: '#fff3cd' } : {}}><td>{String(r.day).padStart(2, '0')}/{month.slice(5)}/{month.slice(0, 4)} {DOW[dowOf(month, r.day)]}</td>
           <td>{r.employee_id === meId ? <b>{nameOf(r.employee_id)} (me)</b> : nameOf(r.employee_id)}</td><td><span className="tag" style={{ background: { H: '#f4b6b1', o: '#ffe08a', w: '#c6efce' }[r.kind] }}>{MARK[r.kind]}</span></td>
           <td>{fmtDT(r.marked_at)}</td><td>{c ? <b>#{k.rank} of {k.total}</b> : ''}</td></tr> })}</tbody></table>
-    {!list.length && <small>No requests.</small>}</div>)
+    {!list.length && <small>No requests.</small>}</Sec>)
 }
 const SELF_EDIT = ['in_schedule', 'off_days', 'outlet_ids'] // what a superior may change on their own row
 const HIDE_ROLES = ['superior', 'admin'] // a superior cannot see or edit other superiors/admins
@@ -486,8 +496,8 @@ function Staff({ me, codes, outlets, teamId, team, month, setMonth }) {
         return <td key={d} className="c" onClick={() => click(e, d)} style={st} title={m ? `${MARK[m]} – marked ${fmtDT(mrow[k]?.marked_at)}` : ''}>{showV(s, outlets) || (fo ? 'OFF' : '')}{m && <sup style={{ color: '#b3261e' }}> {m}</sup>}<OddT s={s} outlets={outlets} /></td> })}</tr>)}</tbody>
         <tfoot><tr><td className="sticky">Uncovered outlets</td>{days.map(d => <td key={d} title={gaps.filter(g => g.d === d).map(g => g.o.name).join(', ')} style={gapDays[d] ? { background: '#f4b6b1', fontWeight: 'bold', color: '#7a0b05' } : {}}>{gapDays[d] || ''}</td>)}</tr></tfoot></table>
       <small>Orange = weekend, blue line = Monday (new week), grey OFF = fixed weekday off. A small time under an outlet = hours differ from that outlet's default.</small></div>
-    <MarkList rows={markRows} month={month} nameOf={name} meId={me.id} />
-    <div className="card scroll"><b>Work hours</b> <small>(weeks run Mon–Sun · net hours = In to Out minus break: over 5h = 30 min, over 10h = 1 h · leave days count 0 · red = full week under {MIN_WEEK_H}h, amber = shift count differs from the weekly standard · locums are exempt from both)</small>
+    <MarkList rows={markRows} month={month} nameOf={name} meId={me.id} collapsible />
+    <Sec id="hours" title="Work hours" note={<small>(weeks run Mon–Sun · net hours = In to Out minus break: over 5h = 30 min, over 10h = 1 h · leave days count 0 · red = full week under {MIN_WEEK_H}h, amber = shift count differs from the weekly standard · locums are exempt from both)</small>}>
       {lowH.length > 0 ? <div className="alert"><b>⚠ {lowH.length} full week(s) under {MIN_WEEK_H}h</b> <small>(partial weeks are ignored)</small><ul style={{ margin: '4px 0', maxHeight: 160, overflow: 'auto' }}>{lowH.map((m, n) => <li key={n}>{m}</li>)}</ul></div>
         : emps.length > 0 && Object.keys(shifts).length > 0 && <div className="tag approved">All full weeks reach {MIN_WEEK_H}h</div>}
       {Object.values(shifts).some(x => isShift(x) && !netHours(x.in_time, x.out_time)) && <div className="err">Some shifts have no valid In/Out times and count as 0h. Set times on the Outlets tab, or edit the cell.</div>}
@@ -497,16 +507,16 @@ function Staff({ me, codes, outlets, teamId, team, month, setMonth }) {
           const tn = wk.reduce((a, x) => a + x.n, 0), th = wk.reduce((a, x) => a + x.h, 0)
           return <tr key={e.id}><td>{e.name}{e.role === 'locum' && <span className="tag" style={{ marginLeft: 4 }}>locum</span>}</td>{wk.map((x, i) => <td key={i} title={`Standard: ${W[i].T} shift(s)`} style={w_(i, x, e)}>{fmtH(x.h)} <small>({x.n})</small></td>)}<td><b>{fmtH(th)}</b> <small>({tn})</small></td></tr> })}
           <tr><th>All staff</th>{W.map((w, i) => { const r = emps.flatMap(e => w.idx.map(x => shifts[e.id + '|' + D[x].d]).filter(isShift)); return <th key={i}>{fmtH(r.reduce((a, x) => a + netHours(x.in_time, x.out_time), 0))} <small>({r.length})</small></th> })}
-            <th>{fmtH(Object.values(shifts).filter(x => isShift(x) && emps.some(e => e.id === x.employee_id)).reduce((a, x) => a + netHours(x.in_time, x.out_time), 0))}</th></tr></tbody></table></div>
-    {V.I.length > 0 && <div className="card"><b>Issues to review</b><ul style={{ margin: '6px 0', maxHeight: 180, overflow: 'auto' }}>{V.I.filter(i => i.l !== 's').slice(0, 60).map((i, n) => <li key={n}>{i.l === 'h' ? '🔴 ' : '🟠 '}{i.msg}</li>)}</ul></div>}
+            <th>{fmtH(Object.values(shifts).filter(x => isShift(x) && emps.some(e => e.id === x.employee_id)).reduce((a, x) => a + netHours(x.in_time, x.out_time), 0))}</th></tr></tbody></table></Sec>
+    {V.I.length > 0 && <Sec id="issues" cls="card" title="Issues to review" count={V.I.filter(i => i.l !== 's').length}><ul style={{ margin: '6px 0', maxHeight: 180, overflow: 'auto' }}>{V.I.filter(i => i.l !== 's').slice(0, 60).map((i, n) => <li key={n}>{i.l === 'h' ? '🔴 ' : '🟠 '}{i.msg}</li>)}</ul></Sec>}
     {edit && <DayEditor title={`${edit.e.name} – ${edit.d}/${month}`} init={shifts[edit.e.id + '|' + edit.d]} codes={codes} outlets={outlets} onSave={saveEdit} onClose={() => setEdit(null)} />}
-    <div className="card scroll"><b>Pending change requests</b>
+    <Sec id="pending" title="Pending change requests" count={pending.length}>
       <table><tbody>{pending.map(r => <tr key={r.id} style={r.requested_by && r.requested_by !== r.employee_id ? { background: '#fff3cd' } : {}}><td>{name(r.employee_id)}{r.requested_by && r.requested_by !== r.employee_id && <><br /><span className="tag bd">⚠ ON BEHALF – sent by {name(r.requested_by)}</span></>}</td><td>Day {r.day}</td><td>{showV(r.old_value, outlets) || '—'} → {showV(r.new_value, outlets) || 'cleared'}</td>
         <td>{r.reason}</td><td>{r.backdated && <span className="tag bd">back-dated</span>}</td>
         <td><input placeholder="note (optional)" onChange={e => setNotes({ ...notes, [r.id]: e.target.value })} /></td>
         <td><button className="btn" onClick={() => decide(r.id, true)}>Approve</button>{' '}<button className="btn bad" onClick={() => decide(r.id, false)}>Reject</button></td></tr>)}</tbody></table>
-      {!pending.length && <small>Nothing pending.</small>}</div>
-    <div className="card scroll"><b>History (approved / rejected)</b>
+      {!pending.length && <small>Nothing pending.</small>}</Sec>
+    <Sec id="history" title="History (approved / rejected)">
       <div style={{ margin: '6px 0' }}>
         <select value={hf.emp} onChange={e => setHf({ ...hf, emp: e.target.value })}><option value="">All employees</option>{all.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select>{' '}
         <select value={hf.status} onChange={e => setHf({ ...hf, status: e.target.value })}><option value="">Approved + rejected</option><option value="approved">Approved</option><option value="rejected">Rejected</option></select>{' '}
@@ -519,7 +529,7 @@ function Staff({ me, codes, outlets, teamId, team, month, setMonth }) {
           <td><span className={'tag ' + r.status}>{r.status}</span></td><td>{r.decided_by}</td><td>{r.decided_at ? new Date(r.decided_at).toLocaleString() : ''}</td><td>{r.decision_note}</td>
           {me.role === 'admin' && <td><button className="btn bad sm" onClick={() => delHist([r.id])}>Delete</button></td>}</tr>)}</tbody></table>
       {!shown.length && <small>No matching records.</small>}
-      {me.role === 'admin' && <div><small>Deleting removes the record only; the schedule change it caused stays.</small></div>}</div>
+      {me.role === 'admin' && <div><small>Deleting removes the record only; the schedule change it caused stays.</small></div>}</Sec>
   </>)
 }
 
@@ -677,7 +687,7 @@ function App() {
   // month being viewed: shared by all schedule tabs, kept for this login only (sessionStorage), reset to the current month after sign-out
   const [month, setMonthRaw] = useState(() => { try { return sessionStorage.getItem('sched_month') || ym() } catch (e) { return ym() } })
   const setMonth = m => { setMonthRaw(m); try { sessionStorage.setItem('sched_month', m) } catch (e) {} }
-  useEffect(() => { if (session === null) { setMonthRaw(ym()); try { sessionStorage.removeItem('sched_month') } catch (e) {} } }, [session])
+  useEffect(() => { if (session === null) { setMonthRaw(ym()); try { sessionStorage.removeItem('sched_month'); sessionStorage.removeItem('sched_collapsed') } catch (e) {} } }, [session])
   useEffect(() => { if (!session) return // idle sign-out
     const KEY = 'sched_last'
     const last = () => { try { return +localStorage.getItem(KEY) || 0 } catch (e) { return 0 } }

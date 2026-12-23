@@ -5,7 +5,7 @@ window.SCHED_CONFIG = {
   SUPABASE_URL: 'https://cshnhmuxnafaeysuuzas.supabase.co',
   SUPABASE_ANON_KEY: 'sb_publishable_8bWarslneXodGjhJsEJmSA_BF5WjAVd',
 
-  APP_VERSION: 'v2.0.1',   // shown below the Sign in card
+  APP_VERSION: 'v2.1.1',   // shown below the Sign in card
 
   // Optional settings (delete the two lines below to use the defaults):
   IDLE_MIN: 5,       // auto sign-out after this many minutes without activity
