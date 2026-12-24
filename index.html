@@ -189,7 +189,7 @@ const hue = (outlets, id) => { const i = outlets.findIndex(o => o.id === id); re
 const showV = (v, outlets) => !v ? '' : v.code || (v.outlet_id ? (outlets.find(o => o.id === v.outlet_id)?.name || '?') : v.in_time ? `${v.in_time}-${v.out_time || ''}` : '')
 const MIN_WEEK_H = (window.SCHED_CONFIG || {}).MIN_WEEK_H || 44 // alert when a FULL Mon-Sun week has fewer net hours than this
 const roleLabel = r => (r === 'employee' ? 'Rx' : r) // display only; the stored role value stays 'employee'
-const APP_VERSION = 'v2.3.0' // shown below the Sign in card. Change it here for each release (config.js is not used for this)
+const APP_VERSION = 'v2.3.1' // shown below the Sign in card. Change it here for each release (config.js is not used for this)
 const IDLE_MIN = (window.SCHED_CONFIG || {}).IDLE_MIN || 10 // auto sign-out after this many minutes without activity
 const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const MONS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
@@ -324,11 +324,13 @@ function MySchedule({ me, codes, outlets, month, setMonth }) {
   const [confirmed, setConfirmed] = useState(false); const [marks, setMarks] = useState({})
   const [shifts, setShifts] = useState({}); const [reqs, setReqs] = useState([]); const [tool, setTool] = useState('H'); const [edit, setEdit] = useState(null); const [team, setTeam] = useState([])
   const load = useCallback(async () => {
-    const { data: m } = await sb.from('sched_months').select('status').eq('month', month).eq('team_id', me.team_id).maybeSingle(); setConfirmed(m?.status === 'confirmed')
-    const { data: q } = await sb.from('sched_requests').select('*').eq('month', month).eq('employee_id', me.id); setMarks(Object.fromEntries((q || []).map(r => [r.day, r])))
-    const { data: s } = await sb.from('sched_shifts').select('*').eq('month', month).eq('employee_id', me.id); setShifts(Object.fromEntries((s || []).map(r => [r.day, r])))
-    const { data: r } = await sb.from('sched_change_requests').select('*').eq('month', month).or(`employee_id.eq.${me.id},requested_by.eq.${me.id}`).order('requested_at', { ascending: false }); setReqs(r || [])
-    const { data: t } = await sb.from('sched_team').select('*'); setTeam(t || [])
+    const [{ data: m }, { data: q }, { data: s }, { data: r }, { data: t }] = await Promise.all([
+      sb.from('sched_months').select('status').eq('month', month).eq('team_id', me.team_id).maybeSingle(),
+      sb.from('sched_requests').select('*').eq('month', month).eq('employee_id', me.id),
+      sb.from('sched_shifts').select('*').eq('month', month).eq('employee_id', me.id),
+      sb.from('sched_change_requests').select('*').eq('month', month).or(`employee_id.eq.${me.id},requested_by.eq.${me.id}`).order('requested_at', { ascending: false }),
+      sb.from('sched_team').select('*')])
+    setConfirmed(m?.status === 'confirmed'); setMarks(Object.fromEntries((q || []).map(x => [x.day, x]))); setShifts(Object.fromEntries((s || []).map(x => [x.day, x]))); setReqs(r || []); setTeam(t || [])
   }, [month, me.id])
   useEffect(() => { load() }, [load])
   const nm = id => (id === me.id ? 'me' : team.find(t => t.id === id)?.name || '?')
@@ -370,10 +372,12 @@ function TeamView({ me, codes, outlets, month, setMonth }) {
   const [team, setTeam] = useState([]); const [shifts, setShifts] = useState({}); const [marks, setMarks] = useState({})
   const [confirmed, setConfirmed] = useState(false); const [edit, setEdit] = useState(null); const [sent, setSent] = useState(''); const [markRows, setMarkRows] = useState([]); const [nf, setNf] = useState({ q: '', hidden: [] })
   const load = useCallback(async () => {
-    const { data: t } = await sb.from('sched_team').select('*').order('sort_order'); setTeam(t || [])
-    const { data: m } = await sb.from('sched_months').select('status').eq('month', month).eq('team_id', me.team_id).maybeSingle(); setConfirmed(m?.status === 'confirmed')
-    const { data: q } = await sb.from('sched_requests').select('*').eq('month', month); setMarks(keyMap(q, r => r.kind)); setMarkRows(q || [])
-    const { data: s } = await sb.from('sched_shifts').select('*').eq('month', month); setShifts(keyMap(s, r => r))
+    const [{ data: t }, { data: m }, { data: q }, { data: s }] = await Promise.all([
+      sb.from('sched_team').select('*').order('sort_order'),
+      sb.from('sched_months').select('status').eq('month', month).eq('team_id', me.team_id).maybeSingle(),
+      sb.from('sched_requests').select('*').eq('month', month),
+      sb.from('sched_shifts').select('*').eq('month', month)])
+    setTeam(t || []); setConfirmed(m?.status === 'confirmed'); setMarks(keyMap(q, r => r.kind)); setMarkRows(q || []); setShifts(keyMap(s, r => r))
   }, [month])
   useEffect(() => { load() }, [load])
   const send = async (v, reason) => { const { error } = await sb.rpc('sched_request_change', { p_month: month, p_day: edit.d, p_new: v, p_reason: reason, p_employee: edit.e.id }); if (error) throw error
@@ -406,12 +410,17 @@ function Staff({ me, codes, outlets, teamId, team, month, setMonth }) {
   const [undo, setUndo] = useState([]); const undoRef = useRef(null)   // undo history (shift edits + Auto-generate), newest last, max 20; per month
   const [nf, setNf] = useState({ q: '', hidden: [] }); const [hf, setHf] = useState({ emp: '', status: '', behalf: false, q: '' }); const [allMonths, setAllMonths] = useState(false); const [markRows, setMarkRows] = useState([])
   const load = useCallback(async () => {
-    const { data: e } = await sb.from('sched_employees').select('*').eq('team_id', teamId).order('sort_order').order('emp_no'); setAll(e || []); const ids = new Set((e || []).map(x => x.id))
-    const { data: s } = await sb.from('sched_shifts').select('*').eq('month', month); setShifts(keyMap((s || []).filter(r => ids.has(r.employee_id)), r => r))
-    const { data: q } = await sb.from('sched_requests').select('*').eq('month', month); const qt = (q || []).filter(r => ids.has(r.employee_id)); setMarks(keyMap(qt, r => r.kind)); setMarkRows(qt)
     let cq = sb.from('sched_change_requests').select('*'); if (!allMonths) cq = cq.eq('month', month)
-    const { data: c } = await cq.order('requested_at', { ascending: false }); setChanges((c || []).filter(r => ids.has(r.employee_id)))
-    const { data: m } = await sb.from('sched_months').select('status').eq('month', month).eq('team_id', teamId).maybeSingle(); setConfirmed(m?.status === 'confirmed')
+    const [{ data: e }, { data: s }, { data: q }, { data: c }, { data: m }] = await Promise.all([   // all five at once (was one after another)
+      sb.from('sched_employees').select('*').eq('team_id', teamId).order('sort_order').order('emp_no'),
+      sb.from('sched_shifts').select('*').eq('month', month),
+      sb.from('sched_requests').select('*').eq('month', month),
+      cq.order('requested_at', { ascending: false }),
+      sb.from('sched_months').select('status').eq('month', month).eq('team_id', teamId).maybeSingle()])
+    setAll(e || []); const ids = new Set((e || []).map(x => x.id))
+    setShifts(keyMap((s || []).filter(r => ids.has(r.employee_id)), r => r))
+    const qt = (q || []).filter(r => ids.has(r.employee_id)); setMarks(keyMap(qt, r => r.kind)); setMarkRows(qt)
+    setChanges((c || []).filter(r => ids.has(r.employee_id))); setConfirmed(m?.status === 'confirmed')
   }, [month, allMonths, teamId])
   useEffect(() => { load() }, [load])
   const emps = all.filter(e => e.active && e.in_schedule)
@@ -477,23 +486,41 @@ function Staff({ me, codes, outlets, teamId, team, month, setMonth }) {
     if (ok) pushUndo({ label: 'Auto-generate', month, regIds, rows: before })
     setBusy(false); load()
   }
+  const inflight = useRef(0); const monthRef = useRef(month); monthRef.current = month
+  // after saves finish, quietly re-read shifts + requests (2 queries at once) to pick up server-side values such as the request time
+  const syncLight = async () => {
+    if (inflight.current > 0) return; const m0 = month
+    const [{ data: s }, { data: q }] = await Promise.all([sb.from('sched_shifts').select('*').eq('month', m0), sb.from('sched_requests').select('*').eq('month', m0)])
+    if (inflight.current > 0 || monthRef.current !== m0) return   // newer clicks are still saving: skip, the last one will sync
+    const ids = new Set(all.map(x => x.id)); const qt = (q || []).filter(r => ids.has(r.employee_id))
+    setShifts(keyMap((s || []).filter(r => ids.has(r.employee_id)), r => r)); setMarks(keyMap(qt, r => r.kind)); setMarkRows(qt)
+  }
   const click = async (e, d) => {
-    const k = e.id + '|' + d, cur = shifts[k]; let r
+    const k = e.id + '|' + d, cur = shifts[k]
+    if (tool === 'code') return setEdit({ e, d })
+    // 1) work out the change locally so the screen can update at once
+    let nS = { ...shifts }, nM = { ...marks }, nR = markRows.filter(r => r.employee_id + '|' + r.day !== k); const ops = []; let undoable = false
+    const setSh = row => { if (row) nS[k] = row; else delete nS[k] }
     const delShift = () => sb.from('sched_shifts').delete().match({ month, employee_id: e.id, day: d })
     const delMark = () => sb.from('sched_requests').delete().match({ month, employee_id: e.id, day: d })
-    if (tool === 'shift') { const n = nextFor(e, d, cur?.outlet_id); r = n ? await sb.from('sched_shifts').upsert(outletRow(e, d, n)) : await delShift() }
-    else if (tool === 'off') r = await delShift()
-    else if (tool === 'code') return setEdit({ e, d })
-    else if (tool === 'clear') r = await delMark()
-    else if (marks[k] === tool) r = await delMark()
+    const putShift = row => { setSh(row); ops.push(() => sb.from('sched_shifts').upsert(row)) }
+    if (tool === 'shift') { const n = nextFor(e, d, cur?.outlet_id); if (n) putShift(outletRow(e, d, n)); else { setSh(null); ops.push(delShift) } undoable = true }
+    else if (tool === 'off') { if (!cur) return; setSh(null); ops.push(delShift); undoable = true }
+    else if (tool === 'clear' || marks[k] === tool) { delete nM[k]; ops.push(delMark) }
     else {
-      r = await sb.from('sched_requests').upsert({ month, employee_id: e.id, day: d, kind: tool })
-      if (!r.error && tool === 'H' && cur) await delShift()
-      if (!r.error && tool === 'L' && !cur?.outlet_id) { const n = nextFor(e, d, null); if (n) await sb.from('sched_shifts').upsert(outletRow(e, d, n)) }
+      nM[k] = tool; nR.push({ month, employee_id: e.id, day: d, kind: tool, marked_at: new Date().toISOString() })
+      ops.push(() => sb.from('sched_requests').upsert({ month, employee_id: e.id, day: d, kind: tool }))
+      if (tool === 'H' && cur) { setSh(null); ops.push(delShift) }
+      if (tool === 'L' && !cur?.outlet_id) { const n = nextFor(e, d, null); if (n) putShift(outletRow(e, d, n)) }
     }
-    if (r?.error) alert(r.error.message)
-    else if ((tool === 'shift' || (tool === 'off' && cur)) ) pushUndo({ label: shortName(e) + ' · ' + d, month, cells: [{ employee_id: e.id, day: d, row: cur || null }] })
-    load()
+    // 2) show it now, 3) save in the background
+    setShifts(nS); setMarks(nM); setMarkRows(nR)
+    inflight.current++; let err = null
+    for (const op of ops) { const r = await op(); if (r.error) { err = r.error; break } }
+    inflight.current--
+    if (err) { alert(err.message); load(); return }   // save failed: reload the real data (undoes the on-screen change)
+    if (undoable) pushUndo({ label: shortName(e) + ' · ' + d, month, cells: [{ employee_id: e.id, day: d, row: cur || null }] })
+    syncLight()
   }
   const saveEdit = async v => {
     const { e, d } = edit; const empty = !v.outlet_id && !v.code && !v.in_time; const prevRow = shifts[e.id + '|' + d] || null

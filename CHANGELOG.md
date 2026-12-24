@@ -8,6 +8,42 @@ Legend: **Added** new things · **Changed** existing behaviour · **Fixed** bugs
 
 ---
 
+## v2.3.1 – 2026-12-15
+
+### Changed (speed)
+- **Clicking a cell on Team schedule now updates the screen instantly.** The change is saved in the background and the real data is quietly re-read afterwards. If the save fails, an error is shown and the screen goes back to the saved data.
+  - Applies to the Shift, Off and request-mark tools (hard off, prefer off, prefer work, lock, clear mark).
+- **Loading is faster everywhere.** My schedule, Team view and Team schedule used to fetch their data one query after another (up to 5 round trips in a row). They now fetch everything at the same time, which speeds up opening a tab, changing month, saving the day editor, Auto-generate and Undo.
+
+### Database
+- None.
+
+### Files to re-upload
+- `index.html`
+
+---
+
+## v2.3.0 – 2026-12-15
+
+### Added
+- **Undo for schedule edits on the Team schedule tab.** Press **Ctrl+Z** (Cmd+Z on Mac), or tap the floating **↶ Undo** button at the bottom-right (works on mobile). The button shows how many steps can be undone and what the next undo will revert (e.g. "AHMAD · 5").
+  - Covers: clicking a cell with the Shift / Off tools, the day editor (leave codes, times, outlet) and Auto-generate (restores the whole previous draft for regular staff).
+  - Keeps the last 20 steps, one at a time, newest first.
+  - Undo is ignored while you are typing in a text box or a dialog is open.
+
+### Limits (by design)
+- The undo history is cleared when you change month, switch team or tab, refresh the page, sign out, confirm / unlock the month, or approve / reject a change request. This stops an undo from overwriting something newer.
+- Not covered: the request-mark tools (hard off / prefer off / prefer work / lock / clear mark), approving or rejecting change requests, and deleting history. Restoring a request mark would give it a new "marked at" time and change its priority, so those are left alone.
+- No Redo yet.
+
+### Database
+- None.
+
+### Files to re-upload
+- `index.html`
+
+---
+
 ## v2.2.0 – 2026-12-15
 
 ### Added
