@@ -8,6 +8,67 @@ Legend: **Added** new things · **Changed** existing behaviour · **Fixed** bugs
 
 ---
 
+## v2.6.0 – 2026-12-25
+
+### Changed
+- **Change requests are allowed for any date in the current month (including days already past) and any later month.** The "not more than 3 days back-dated" limit and the "closes 2 days before month end" limit are removed. Earlier months are closed. Dates follow Malaysia time.
+  - The month must still be confirmed, and every request still needs approval. Past dates are still tagged "back-dated".
+
+### Database
+- Run `supabase/change_request_dates.sql` once in the Supabase SQL Editor.
+
+### Files to re-upload
+- `index.html`
+
+---
+
+## v2.5.1 – 2026-12-25
+
+### Changed
+- **Swapping on phones is now press and hold.** Hold a shift for about half a second until it is outlined, then tap the other cell (you can scroll first). Tap the same cell or "Cancel" to stop. The "Swap mode" button was removed. Dragging with a mouse is unchanged.
+
+### Database
+- None.
+
+### Files to re-upload
+- `index.html`
+
+---
+
+## v2.5.0 – 2026-12-15
+
+### Added
+- **Drag to swap shifts.** Drag a shift onto another date or another person's cell to swap the two (dropping on a blank cell moves it). On phones, turn on **⇄ Swap mode** and tap the two cells.
+  - **Team schedule (superiors):** applies directly. A confirmed month asks for confirmation first. Can be undone with Ctrl+Z / Undo as one step.
+  - **Team view (confirmed months only):** sends **2 change requests** (one per cell), each labelled "[Swap with NAME, day N]", with your reason. Any two people can be chosen. The usual limits apply (not more than 3 days back-dated, not after the month closes for changes).
+  - The superior approves or rejects the two requests separately, so check both: approving only one leaves half a swap.
+
+### Database
+- None.
+
+### Files to re-upload
+- `index.html`
+
+---
+
+## v2.4.0 – 2026-12-15
+
+### Added
+- **"X change request(s) pending" is now clickable.** It counts pending requests across **all months** for the team, so it also shows when the oldest one is in another month (e.g. "oldest: Dec 2026"). Clicking it switches to that month, opens "Pending change requests", scrolls to the oldest request and highlights it for a few seconds.
+  - "Oldest" means the request that was submitted first.
+
+### Changed
+- "In schedule?" shows **Yes / No** instead of true / false (also in the bulk-upload template; `true`/`false` is still accepted on upload). The stored values are unchanged.
+- Team schedule: Requested dates this month, Work hours, Issues to review, Pending change requests and History now **start folded**. Sections you open stay open until you sign out. My schedule and Team view are unchanged.
+
+### Database
+- None.
+
+### Files to re-upload
+- `index.html`
+
+---
+
 ## v2.3.1 – 2026-12-15
 
 ### Changed (speed)

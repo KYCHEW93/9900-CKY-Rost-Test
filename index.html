@@ -189,7 +189,8 @@ const hue = (outlets, id) => { const i = outlets.findIndex(o => o.id === id); re
 const showV = (v, outlets) => !v ? '' : v.code || (v.outlet_id ? (outlets.find(o => o.id === v.outlet_id)?.name || '?') : v.in_time ? `${v.in_time}-${v.out_time || ''}` : '')
 const MIN_WEEK_H = (window.SCHED_CONFIG || {}).MIN_WEEK_H || 44 // alert when a FULL Mon-Sun week has fewer net hours than this
 const roleLabel = r => (r === 'employee' ? 'Rx' : r) // display only; the stored role value stays 'employee'
-const APP_VERSION = 'v2.3.1' // shown below the Sign in card. Change it here for each release (config.js is not used for this)
+const optLabel = (k, o) => (k === 'role' ? roleLabel(o) : k === 'in_schedule' ? (o === 'true' ? 'Yes' : 'No') : o)
+const APP_VERSION = 'v2.6.0' // shown below the Sign in card. Change it here for each release (config.js is not used for this)
 const IDLE_MIN = (window.SCHED_CONFIG || {}).IDLE_MIN || 10 // auto sign-out after this many minutes without activity
 const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const MONS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
@@ -226,9 +227,10 @@ function NameFilter({ people, f, setF, shownCount }) {
   </div>)
 }
 // collapsible card: click the heading to fold / unfold. The open/closed choice is kept while you stay signed in (cleared on sign-out).
-const readOpen = id => { try { return (JSON.parse(sessionStorage.getItem('sched_collapsed') || '{}'))[id] !== false } catch (e) { return true } }
-function Sec({ id, title, count, note, cls = 'card scroll', off, children }) {
+const readOpen = id => { try { return (JSON.parse(sessionStorage.getItem('sched_collapsed') || '{}'))[id] === true } catch (e) { return false } }   // folded unless you opened it
+function Sec({ id, title, count, note, cls = 'card scroll', off, openSignal, children }) {
   const [open, setOpen] = useState(() => readOpen(id))
+  useEffect(() => { if (openSignal) { setOpen(true); try { const m = JSON.parse(sessionStorage.getItem('sched_collapsed') || '{}'); m[id] = true; sessionStorage.setItem('sched_collapsed', JSON.stringify(m)) } catch (e) {} } }, [openSignal])
   const toggle = () => { const v = !open; setOpen(v); try { const m = JSON.parse(sessionStorage.getItem('sched_collapsed') || '{}'); m[id] = v; sessionStorage.setItem('sched_collapsed', JSON.stringify(m)) } catch (e) {} }
   const shown = off || open
   return (<div className={cls}>
@@ -288,6 +290,46 @@ async function exportCPRMS({ month, superiorNo, employees, shifts, outlets }) {
 }
 const keyMap = (rows, f) => Object.fromEntries((rows || []).map(r => [r.employee_id + '|' + r.day, f(r)]))
 
+// drag a shift onto another cell to swap them (desktop), or press and hold a shift, then tap the other cell (phones)
+const shiftVal = s => ({ outlet_id: s?.outlet_id || null, in_time: s?.in_time || null, out_time: s?.out_time || null, code: s?.code || null, site_id: s?.site_id || null })
+const sameShift = (a, b) => JSON.stringify(shiftVal(a)) === JSON.stringify(shiftVal(b))
+function useSwap(onSwap, month) {
+  const [first, setFirst] = useState(null); const drag = useRef(null)
+  const hold = useRef(null), held = useRef(false)   // long-press timer, and "ignore the click that follows a long press"
+  const stopHold = () => { if (hold.current) clearTimeout(hold.current.t); hold.current = null }
+  useEffect(() => { setFirst(null); drag.current = null; stopHold(); return stopHold }, [month])
+  const cancel = () => setFirst(null)
+  const tap = (e, d) => {   // true = the tap was used for swapping
+    if (held.current) { held.current = false; return true }
+    if (!first) return false
+    if (first.e.id !== e.id || first.d !== d) onSwap(first, { e, d })
+    setFirst(null); return true
+  }
+  const mouse = window.matchMedia('(pointer: fine)').matches   // native dragging only with a mouse / trackpad
+  const cell = (e, d, hasShift, enabled = true) => (!enabled ? {} : {
+    draggable: mouse && hasShift,
+    onDragStart: ev => { stopHold(); drag.current = { e, d }; ev.dataTransfer.setData('text/plain', 'swap'); ev.dataTransfer.effectAllowed = 'move' },
+    onDragOver: ev => { if (drag.current) ev.preventDefault() },
+    onDrop: ev => { ev.preventDefault(); const a = drag.current; drag.current = null; if (a && (a.e.id !== e.id || a.d !== d)) onSwap(a, { e, d }) },
+    onDragEnd: () => { drag.current = null },
+    onPointerDown: ev => {
+      held.current = false; stopHold()
+      if (ev.pointerType === 'mouse' || !hasShift || first) return
+      hold.current = { x: ev.clientX, y: ev.clientY, t: setTimeout(() => { hold.current = null; held.current = true; setFirst({ e, d }); if (navigator.vibrate) navigator.vibrate(30) }, 500) }
+    },
+    onPointerMove: ev => { const h = hold.current; if (h && Math.hypot(ev.clientX - h.x, ev.clientY - h.y) > 10) stopHold() },   // finger moved = scrolling
+    onPointerUp: stopHold, onPointerCancel: stopHold,
+    onContextMenu: ev => { if (!mouse || held.current) ev.preventDefault() } })
+  const mark = (e, d) => ({ userSelect: 'none', WebkitUserSelect: 'none', WebkitTouchCallout: 'none', ...(first && first.e.id === e.id && first.d === d ? { outline: '3px dashed #1f4e79', outlineOffset: -3 } : {}) })
+  return { first, cancel, tap, cell, mark }
+}
+function SwapBar({ sw }) {
+  return (<>
+    <div style={{ margin: '4px 0' }}><small>To swap: drag a shift onto another cell. On a phone, press and hold a shift, then tap the other cell.</small></div>
+    {sw.first && <div role="status" style={{ position: 'fixed', left: 12, right: 12, bottom: 'calc(90px + env(safe-area-inset-bottom, 0px))', zIndex: 45, background: '#1f4e79', color: '#fff', borderRadius: 8, padding: '10px 12px', boxShadow: '0 4px 14px rgba(0,0,0,.35)' }}>
+      Selected {sw.first.e.name}, day {sw.first.d}. Tap the cell to swap with.{' '}<button type="button" className="btn alt sm" onClick={sw.cancel}>Cancel</button></div>}
+  </>)
+}
 function DayEditor({ title, note, init, codes, outlets, needReason, onSave, onClose }) {
   const [v, setV] = useState({ outlet_id: init?.outlet_id || '', in_time: init?.in_time || '', out_time: init?.out_time || '', code: init?.code || '', site_id: init?.site_id || '' })
   const [reason, setReason] = useState(''); const [err, setErr] = useState('')
@@ -369,6 +411,8 @@ function MySchedule({ me, codes, outlets, month, setMonth }) {
 }
 
 function TeamView({ me, codes, outlets, month, setMonth }) {
+  const [swap, setSwap] = useState(null); const [why, setWhy] = useState(''); const [swapErr, setSwapErr] = useState(''); const [sending, setSending] = useState(false)
+  const sw = useSwap((a, b) => askSwap(a, b), month)
   const [team, setTeam] = useState([]); const [shifts, setShifts] = useState({}); const [marks, setMarks] = useState({})
   const [confirmed, setConfirmed] = useState(false); const [edit, setEdit] = useState(null); const [sent, setSent] = useState(''); const [markRows, setMarkRows] = useState([]); const [nf, setNf] = useState({ q: '', hidden: [] })
   const load = useCallback(async () => {
@@ -382,24 +426,55 @@ function TeamView({ me, codes, outlets, month, setMonth }) {
   useEffect(() => { load() }, [load])
   const send = async (v, reason) => { const { error } = await sb.rpc('sched_request_change', { p_month: month, p_day: edit.d, p_new: v, p_reason: reason, p_employee: edit.e.id }); if (error) throw error
     setEdit(null); setSent('Request sent to your superior for approval.'); load() }
+  // same date limit as the server, checked first so that only half a swap is never sent: current month (any day) or later, Malaysia time
+  const dayProblem = () => (month < new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7) ? 'Past months are closed for change requests: please ask your superior.' : '')
+  const askSwap = (a, b) => {
+    if (!confirmed) return
+    const A = shifts[a.e.id + '|' + a.d], B = shifts[b.e.id + '|' + b.d]; if (sameShift(A, B)) return
+    const p = dayProblem(); if (p) return alert(p)
+    setSent(''); setWhy(''); setSwapErr(''); setSwap({ a, b, A, B })
+  }
+  const sendSwap = async () => {
+    if (!why.trim()) return setSwapErr('A reason is required')
+    setSending(true); setSwapErr('')
+    const { a, b, A, B } = swap; let done = 0
+    for (const [c, val, other] of [[a, B, b], [b, A, a]]) {
+      const { error } = await sb.rpc('sched_request_change', { p_month: month, p_day: c.d, p_new: shiftVal(val), p_reason: `[Swap with ${other.e.name}, day ${other.d}] ${why.trim()}`, p_employee: c.e.id })
+      if (error) { setSwapErr(done ? `Only the first request was sent. The second failed: ${error.message}. Ask your superior to reject the first one.` : error.message); break }
+      done++
+    }
+    setSending(false)
+    if (done === 2) { setSwap(null); setSent('2 swap requests sent to your superior for approval.') }
+    load()
+  }
   const fpass = id => matchP(id, team.find(t => t.id === id)?.name, nf); const vTeam = team.filter(e => fpass(e.id))
   const days = Array.from({ length: dim(month) }, (_, i) => i + 1)
   const BG = { H: '#f4b6b1', o: '#ffe08a', w: '#c6efce' }; const mr = Object.fromEntries(markRows.map(r => [r.employee_id + '|' + r.day, r]))
   return (<>
     <MonthBar month={month} setMonth={setMonth}>
-      <span className={'tag ' + (confirmed ? 'approved' : 'pending')}>{confirmed ? 'Confirmed – click a cell to request a change (e.g. a swap)' : 'Not published yet – showing everyone\'s marked dates only'}</span>
+      <span className={'tag ' + (confirmed ? 'approved' : 'pending')}>{confirmed ? 'Confirmed – click a cell to request a change, or swap two cells' : 'Not published yet – showing everyone\'s marked dates only'}</span>
       {sent && <span className="tag approved" style={{ marginLeft: 8 }}>{sent}</span>}
     </MonthBar>
+    {confirmed && <SwapBar sw={sw} />}
     <NameFilter people={team.map(e => ({ id: e.id, name: e.name }))} f={nf} setF={setNf} shownCount={vTeam.length} />
     <div className="card gridwrap"><table><thead><tr><th className="sticky">Name</th>{days.map(d => { const dw = dowOf(month, d); return <th key={d} className={dw >= 5 ? 'we' : ''} style={dw === 0 ? { borderLeft: '3px solid #1f4e79' } : {}}>{d}<br /><small>{DOW[dw]}</small></th> })}</tr></thead>
       <tbody>{vTeam.map(e => <tr key={e.id}><td className="sticky">{e.id === me.id ? <b>{e.name} (me)</b> : e.name}</td>{days.map(d => { const k = e.id + '|' + d, sh = shifts[k], m = marks[k], dw = dowOf(month, d)
         const st = { ...(dw === 0 ? { borderLeft: '3px solid #1f4e79' } : {}), ...(dw >= 5 ? { boxShadow: 'inset 0 0 0 2px #f5a04a' } : {}),
           ...(sh?.outlet_id ? { background: `hsl(${hue(outlets, sh.outlet_id)},70%,85%)` } : sh?.code ? { background: '#c6efce' } : m ? { background: BG[m] } : dw >= 5 ? { background: '#fff1e0' } : {}) }
-        return <td key={d} className={confirmed ? 'c' : ''} style={st} title={m ? `${MARK[m]} – marked ${fmtDT(mr[k]?.marked_at)}` : ''} onClick={() => confirmed && setEdit({ e, d })}>{confirmed ? <>{showV(sh, outlets)}<OddT s={sh} outlets={outlets} /></> : (m || '')}</td> })}</tr>)}</tbody></table>
+        return <td key={d} className={confirmed ? 'c' : ''} {...sw.cell(e, d, !!sh, confirmed)} style={{ ...st, ...sw.mark(e, d) }} title={m ? `${MARK[m]} – marked ${fmtDT(mr[k]?.marked_at)}` : ''} onClick={() => { if (confirmed && !sw.tap(e, d)) setEdit({ e, d }) }}>{confirmed ? <>{showV(sh, outlets)}<OddT s={sh} outlets={outlets} /></> : (m || '')}</td> })}</tr>)}</tbody></table>
       <small>H = hard off, o = prefer off, w = prefer work. Orange = weekend, blue line = Monday.</small></div>
     <MarkList rows={markRows} month={month} nameOf={id => team.find(t => t.id === id)?.name || '?'} meId={me.id} showId={fpass} />
     {edit && <DayEditor title={`${edit.e.id === me.id ? 'My' : edit.e.name + '’s'} shift – ${edit.d}/${month}`} init={shifts[edit.e.id + '|' + edit.d]} codes={codes} outlets={outlets} needReason
       note={edit.e.id === me.id ? null : `This will be sent to the superior as a change made on behalf of ${edit.e.name} by you. It only applies once approved.`} onSave={send} onClose={() => setEdit(null)} />}
+    {swap && <div className="modal"><div>
+      <b>Request a swap</b>
+      <p>{swap.a.e.name}, day {swap.a.d}: <b>{showV(swap.A, outlets) || 'blank'}</b> → <b>{showV(swap.B, outlets) || 'blank'}</b><br />
+        {swap.b.e.name}, day {swap.b.d}: <b>{showV(swap.B, outlets) || 'blank'}</b> → <b>{showV(swap.A, outlets) || 'blank'}</b></p>
+      <div className="alert">This sends 2 requests. Your superior approves or rejects each one separately.</div>
+      <label>Reason <input value={why} onChange={e => setWhy(e.target.value)} /></label>
+      {swapErr && <div className="err">{swapErr}</div>}
+      <button className="btn" disabled={sending} onClick={sendSwap}>{sending ? 'Sending…' : 'Send 2 requests'}</button>{' '}<button className="btn alt" disabled={sending} onClick={() => setSwap(null)}>Cancel</button>
+    </div></div>}
   </>)
 }
 
@@ -409,15 +484,17 @@ function Staff({ me, codes, outlets, teamId, team, month, setMonth }) {
   const [edit, setEdit] = useState(null); const [notes, setNotes] = useState({}); const [busy, setBusy] = useState(false)
   const [undo, setUndo] = useState([]); const undoRef = useRef(null)   // undo history (shift edits + Auto-generate), newest last, max 20; per month
   const [nf, setNf] = useState({ q: '', hidden: [] }); const [hf, setHf] = useState({ emp: '', status: '', behalf: false, q: '' }); const [allMonths, setAllMonths] = useState(false); const [markRows, setMarkRows] = useState([])
+  const sw = useSwap((a, b) => swapCells(a, b), month); const [allPend, setAllPend] = useState([]); const [jump, setJump] = useState(null); const [openPend, setOpenPend] = useState(0); const [hl, setHl] = useState(null)
   const load = useCallback(async () => {
     let cq = sb.from('sched_change_requests').select('*'); if (!allMonths) cq = cq.eq('month', month)
-    const [{ data: e }, { data: s }, { data: q }, { data: c }, { data: m }] = await Promise.all([   // all five at once (was one after another)
+    const [{ data: e }, { data: s }, { data: q }, { data: c }, { data: m }, { data: pa }] = await Promise.all([   // all at once
       sb.from('sched_employees').select('*').eq('team_id', teamId).order('sort_order').order('emp_no'),
       sb.from('sched_shifts').select('*').eq('month', month),
       sb.from('sched_requests').select('*').eq('month', month),
       cq.order('requested_at', { ascending: false }),
-      sb.from('sched_months').select('status').eq('month', month).eq('team_id', teamId).maybeSingle()])
-    setAll(e || []); const ids = new Set((e || []).map(x => x.id))
+      sb.from('sched_months').select('status').eq('month', month).eq('team_id', teamId).maybeSingle(),
+      sb.from('sched_change_requests').select('id,month,employee_id,requested_at').eq('status', 'pending').order('requested_at')])   // every month, oldest first
+    setAll(e || []); const ids = new Set((e || []).map(x => x.id)); setAllPend((pa || []).filter(r => ids.has(r.employee_id)))
     setShifts(keyMap((s || []).filter(r => ids.has(r.employee_id)), r => r))
     const qt = (q || []).filter(r => ids.has(r.employee_id)); setMarks(keyMap(qt, r => r.kind)); setMarkRows(qt)
     setChanges((c || []).filter(r => ids.has(r.employee_id))); setConfirmed(m?.status === 'confirmed')
@@ -522,6 +599,23 @@ function Staff({ me, codes, outlets, teamId, team, month, setMonth }) {
     if (undoable) pushUndo({ label: shortName(e) + ' · ' + d, month, cells: [{ employee_id: e.id, day: d, row: cur || null }] })
     syncLight()
   }
+  const swapCells = async (a, b) => {
+    const A = shifts[a.e.id + '|' + a.d] || null, B = shifts[b.e.id + '|' + b.d] || null
+    if (sameShift(A, B)) return
+    if (confirmed && !confirm(`This month is confirmed (published). Swap ${a.e.name} day ${a.d} with ${b.e.name} day ${b.d}?`)) return
+    const mk = (src, c) => (src ? { month, employee_id: c.e.id, day: c.d, ...shiftVal(src) } : null)
+    const next = [{ c: a, row: mk(B, a) }, { c: b, row: mk(A, b) }], nS = { ...shifts }
+    next.forEach(x => { const k = x.c.e.id + '|' + x.c.d; if (x.row) nS[k] = x.row; else delete nS[k] })
+    setShifts(nS)   // show at once, save in the background
+    inflight.current++; let err = null
+    const puts = next.filter(x => x.row).map(x => x.row)
+    if (puts.length) { const r = await sb.from('sched_shifts').upsert(puts); if (r.error) err = r.error }
+    for (const x of next.filter(x => !x.row)) { if (err) break; const r = await sb.from('sched_shifts').delete().match({ month, employee_id: x.c.e.id, day: x.c.d }); if (r.error) err = r.error }
+    inflight.current--
+    if (err) { alert(err.message); load(); return }
+    pushUndo({ label: `Swap ${shortName(a.e)} ${a.d} ⇄ ${shortName(b.e)} ${b.d}`, month, cells: [{ employee_id: a.e.id, day: a.d, row: A }, { employee_id: b.e.id, day: b.d, row: B }] })
+    syncLight()
+  }
   const saveEdit = async v => {
     const { e, d } = edit; const empty = !v.outlet_id && !v.code && !v.in_time; const prevRow = shifts[e.id + '|' + d] || null
     const r = empty ? await sb.from('sched_shifts').delete().match({ month, employee_id: e.id, day: d }) : await sb.from('sched_shifts').upsert({ month, employee_id: e.id, day: d, ...v })
@@ -542,6 +636,12 @@ function Staff({ me, codes, outlets, teamId, team, month, setMonth }) {
     if (!sup && !confirm('This team has no superior set, so the "Superior\'s Emp No" cell will be blank. Download anyway?')) return
     await exportCPRMS({ month, superiorNo: sup?.emp_no || '', employees: emps, shifts, outlets: ao || outlets }) }
   const decide = async (id, ok) => { setUndo([]); const { error } = await sb.rpc('sched_decide_change', { p_id: id, p_approve: ok, p_note: notes[id] || null }); if (error) alert(error.message); load() }
+  const goPending = () => { const o = allPend[0]; if (!o) return; setOpenPend(n => n + 1); setJump(o); if (o.month !== month) setMonth(o.month) }
+  useEffect(() => {   // scroll to the request once its month has loaded
+    if (!jump || jump.month !== month || !changes.some(r => r.id === jump.id)) return
+    const t = setTimeout(() => { const el = document.getElementById('pend-' + jump.id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); setHl(jump.id); setJump(null); setTimeout(() => setHl(null), 4000) }, 200)
+    return () => clearTimeout(t)
+  }, [jump, changes, month])
   const pending = changes.filter(r => r.status === 'pending'), history = changes.filter(r => r.status !== 'pending')
   const shown = history.filter(r => fpass(r.employee_id) && (!hf.emp || r.employee_id === hf.emp) && (!hf.status || r.status === hf.status) && (!hf.behalf || (r.requested_by && r.requested_by !== r.employee_id))
     && (!hf.q || ((r.reason || '') + ' ' + (r.decision_note || '')).toLowerCase().includes(hf.q.toLowerCase())))
@@ -562,7 +662,7 @@ function Staff({ me, codes, outlets, teamId, team, month, setMonth }) {
       <button className="btn" disabled={pending.some(r => r.month === month)} onClick={download}>Download for Rymnet</button>{' '}
       <button className="btn" disabled={pending.some(r => r.month === month)} onClick={downloadCprms}>Download for CPRMS</button>{' '}
       <div><small>Export: blank days become OD, and RD on the last blank day of each Mon–Sun week; other leave codes export as 0800–1700.</small></div>
-      {pending.some(r => r.month === month) && <span className="err">{pending.filter(r => r.month === month).length} change request(s) pending</span>}
+      {allPend.length > 0 && <button type="button" className="err" onClick={goPending} style={{ background: 'none', border: 0, padding: '4px 0', cursor: 'pointer', textDecoration: 'underline', font: 'inherit' }}>{allPend.length} change request(s) pending{allPend[0].month !== month ? ` (oldest: ${MONS[+allPend[0].month.slice(5) - 1]} ${allPend[0].month.slice(0, 4)})` : ''} – review ›</button>}
     </MonthBar>
     <div className="card sticky-tools"><b>Tool:</b> {tools.map(([k, l]) => <button key={k} className={'btn ' + (tool === k ? '' : 'alt')} onClick={() => setTool(k)} style={{ margin: '0 4px 4px 0' }}>{l}</button>)}{' '}
       <span className="tag">{cnt('h')} hard</span> <span className="tag pending">{cnt('w')} warnings</span> <span className="tag">{cnt('s')} soft</span>{' '}
@@ -570,12 +670,13 @@ function Staff({ me, codes, outlets, teamId, team, month, setMonth }) {
     <div className="card" style={{ padding: '6px 10px' }}><small>Outlets:</small> {outlets.map(o => <span key={o.id} className="tag" style={{ background: `hsl(${hue(outlets, o.id)},70%,85%)`, marginRight: 4 }}>{o.name}</span>)}</div>
     {gaps.length > 0 && <details open className="alert"><summary><b>⚠ {gaps.length} outlet-day(s) have nobody assigned</b> <small>(days ticked "Optional on" are not counted)</small></summary>
       <ul style={{ margin: '4px 0', maxHeight: 150, overflow: 'auto' }}>{byOutlet.map(x => <li key={x.o.id}><b>{x.o.name}</b>: {x.days.map(d => `${d} ${DOW[dowOf(month, d)]}`).join(', ')}</li>)}</ul></details>}
+    <SwapBar sw={sw} />
     <NameFilter people={emps.map(e => ({ id: e.id, name: e.name }))} f={nf} setF={setNf} shownCount={vEmps.length} />
     <div className="card gridwrap"><table><thead><tr><th className="sticky">Name</th>{days.map(d => { const dw = dowOf(month, d); return <th key={d} className={dw >= 5 ? 'we' : ''} style={dw === 0 ? { borderLeft: '3px solid #1f4e79' } : {}}>{d}<br /><small>{DOW[dw]}</small><div title={gapDays[d] ? gaps.filter(g => g.d === d).map(g => g.o.name).join(', ') : undefined} style={{ fontSize: 10, lineHeight: 1.1, color: '#b3261e', cursor: gapDays[d] ? 'help' : undefined }}>{gapDays[d] ? '⚠' + gapDays[d] : '\u00a0'}</div></th> })}</tr></thead>
       <tbody>{vEmps.map(e => <tr key={e.id}><td className="sticky">{e.name}{e.role === 'locum' && <span className="tag" style={{ marginLeft: 4 }}>locum</span>}</td>{days.map(d => { const k = e.id + '|' + d, s = shifts[k], m = marks[k], dw = dowOf(month, d), fo = fixed[k] && !m
         const st = { ...(dw === 0 ? { borderLeft: '3px solid #1f4e79' } : {}), ...(dw >= 5 ? { boxShadow: 'inset 0 0 0 2px #f5a04a' } : {}),
           ...(s?.outlet_id ? { background: `hsl(${hue(outlets, s.outlet_id)},70%,85%)` } : s?.code ? { background: '#c6efce' } : m === 'H' ? { background: '#f4b6b1' } : fo ? { background: '#d9d9d9' } : dw >= 5 ? { background: '#fff1e0' } : {}) }
-        return <td key={d} className="c" onClick={() => click(e, d)} style={st} title={m ? `${MARK[m]} – marked ${fmtDT(mrow[k]?.marked_at)}` : ''}>{showV(s, outlets) || (fo ? 'OFF' : '')}{m && <sup style={{ color: '#b3261e' }}> {m}</sup>}<OddT s={s} outlets={outlets} /></td> })}</tr>)}</tbody>
+        return <td key={d} className="c" {...sw.cell(e, d, !!s)} onClick={() => { if (!sw.tap(e, d)) click(e, d) }} style={{ ...st, ...sw.mark(e, d) }} title={m ? `${MARK[m]} – marked ${fmtDT(mrow[k]?.marked_at)}` : ''}>{showV(s, outlets) || (fo ? 'OFF' : '')}{m && <sup style={{ color: '#b3261e' }}> {m}</sup>}<OddT s={s} outlets={outlets} /></td> })}</tr>)}</tbody>
         <tfoot><tr><td className="sticky">Uncovered outlets</td>{days.map(d => <td key={d} title={gaps.filter(g => g.d === d).map(g => g.o.name).join(', ')} style={gapDays[d] ? { background: '#f4b6b1', fontWeight: 'bold', color: '#7a0b05' } : {}}>{gapDays[d] || ''}</td>)}</tr></tfoot></table>
       <small>Orange = weekend, blue line = Monday (new week), grey OFF = fixed weekday off. A small time under an outlet = hours differ from that outlet's default.</small></div>
     <MarkList rows={markRows} month={month} nameOf={name} meId={me.id} collapsible showId={fpass} />
@@ -594,8 +695,8 @@ function Staff({ me, codes, outlets, teamId, team, month, setMonth }) {
     {edit && <DayEditor title={`${edit.e.name} – ${edit.d}/${month}`} init={shifts[edit.e.id + '|' + edit.d]} codes={codes} outlets={outlets} onSave={saveEdit} onClose={() => setEdit(null)} />}
     {undo.length > 0 && !edit && <button className="btn" disabled={busy} onClick={doUndo} title={'Undo: ' + undo[undo.length - 1].label + ' (Ctrl+Z)'} aria-label={'Undo ' + undo[undo.length - 1].label}
       style={{ position: 'fixed', right: 16, bottom: 'calc(16px + env(safe-area-inset-bottom, 0px))', zIndex: 40, boxShadow: '0 4px 14px rgba(0,0,0,.35)', padding: '12px 18px', fontSize: 15 }}>↶ Undo <small>({undo.length})</small><br /><small style={{ fontWeight: 'normal' }}>{undo[undo.length - 1].label}</small></button>}
-    <Sec id="pending" title="Pending change requests" count={pending.length}>
-      <table><tbody>{pending.map(r => <tr key={r.id} style={r.requested_by && r.requested_by !== r.employee_id ? { background: '#fff3cd' } : {}}><td>{name(r.employee_id)}{r.requested_by && r.requested_by !== r.employee_id && <><br /><span className="tag bd">⚠ ON BEHALF – sent by {name(r.requested_by)}</span></>}</td><td>Day {r.day}</td><td>{showV(r.old_value, outlets) || '—'} → {showV(r.new_value, outlets) || 'cleared'}</td>
+    <Sec id="pending" title="Pending change requests" count={pending.length} openSignal={openPend}>
+      <table><tbody>{pending.map(r => <tr key={r.id} id={'pend-' + r.id} style={{ ...(r.requested_by && r.requested_by !== r.employee_id ? { background: '#fff3cd' } : {}), ...(hl === r.id ? { outline: '3px solid #b3261e', outlineOffset: -3 } : {}) }}><td>{name(r.employee_id)}{r.requested_by && r.requested_by !== r.employee_id && <><br /><span className="tag bd">⚠ ON BEHALF – sent by {name(r.requested_by)}</span></>}</td><td>Day {r.day}</td><td>{showV(r.old_value, outlets) || '—'} → {showV(r.new_value, outlets) || 'cleared'}</td>
         <td>{r.reason}</td><td>{r.backdated && <span className="tag bd">back-dated</span>}</td>
         <td><input placeholder="note (optional)" onChange={e => setNotes({ ...notes, [r.id]: e.target.value })} /></td>
         <td><button className="btn" onClick={() => decide(r.id, true)}>Approve</button>{' '}<button className="btn bad" onClick={() => decide(r.id, false)}>Reject</button></td></tr>)}</tbody></table>
@@ -624,9 +725,9 @@ const TEMPLATES = {
     notes: ['Delete the two example rows before uploading your own.', 'name: required. An existing outlet with the same name is UPDATED, otherwise a new one is added.', 'site_id: the SITE ID printed on the schedule template.',
       'in_time / out_time: 4 digits, 24-hour, e.g. 0900 and 2130.', 'optional_days: weekdays this outlet may be left empty, separated by ; e.g. Wed or Wed;Sat. Leave blank if none.'] },
   employees: { sheet: 'Employees', cols: ['emp_no', 'name', 'dept', 'position', 'email', 'role', 'in_schedule', 'off_days', 'outlets'],
-    example: [['EX001', 'Example Person', 'RSO-Branch', 'BM', 'example.person@company.com', 'Rx', 'true', 'Wed', 'Example Outlet A;Example Outlet B'], ['EX002', 'Example Locum', 'RSO-Locum', 'LCM', '', 'locum', 'true', '', '']],
+    example: [['EX001', 'Example Person', 'RSO-Branch', 'BM', 'example.person@company.com', 'Rx', 'yes', 'Wed', 'Example Outlet A;Example Outlet B'], ['EX002', 'Example Locum', 'RSO-Locum', 'LCM', '', 'locum', 'true', '', '']],
     notes: ['Upload Outlets first, then Employees. Delete the two example rows before uploading your own.', 'emp_no: required. An existing employee with the same emp_no is UPDATED (values in the file replace the old ones), otherwise a new one is added.', 'name: required.',
-      'email: the work email used to sign in (also create the login in Supabase Authentication). Optional.', 'role: Rx, locum, superior or admin (blank = Rx).', 'in_schedule: true or false (blank = true).',
+      'email: the work email used to sign in (also create the login in Supabase Authentication). Optional.', 'role: Rx, locum, superior or admin (blank = Rx).', 'in_schedule: yes or no (blank = yes).',
       'off_days: weekdays this person never works, separated by ; e.g. Wed;Fri.', 'outlets: outlet names EXACTLY as in the Outlets tab, separated by ;. Blank = may work any outlet.'] } }
 const cellText = v => (v == null ? '' : typeof v === 'object' ? (v.text ? String(v.text) : v.result != null ? String(v.result) : v.richText ? v.richText.map(t => t.text).join('') : '') : String(v)).trim()
 const parseCSV = txt => { const rows = []; let r = [], c = '', q = false; txt = txt.replace(/^\uFEFF/, '')
@@ -666,7 +767,7 @@ async function planEmployees(rows, teamId, roles) {
     if (!r.emp_no || !r.name) return err('emp_no and name are required'); if (seen.has(r.emp_no.toLowerCase())) return err('duplicate emp_no in file'); seen.add(r.emp_no.toLowerCase())
     const role = (String(r.role || 'employee').trim().toLowerCase().replace(/^rx$/, 'employee')); const okRoles = roles || ['employee', 'locum']; if (!okRoles.includes(role)) err('role must be one of: ' + okRoles.map(roleLabel).join(', '))
     const email = (r.email || '').toLowerCase(); if (email && !/^\S+@\S+\.\S+$/.test(email)) err('email looks invalid')
-    const ins = (r.in_schedule || 'true').toLowerCase(); if (!['true', 'false', 'yes', 'no', '1', '0'].includes(ins)) err('in_schedule must be true or false')
+    const ins = (r.in_schedule || 'true').toLowerCase(); if (!['true', 'false', 'yes', 'no', '1', '0'].includes(ins)) err('in_schedule must be yes or no')
     const outlet_ids = (r.outlets || '').split(';').map(x => x.trim()).filter(Boolean).map(n => { const o = (ou || []).find(q => q.name.toLowerCase() === n.toLowerCase()); if (!o) err('outlet "' + n + '" does not exist (upload outlets first)'); return o?.id }).filter(Boolean)
     const rec = { emp_no: r.emp_no, name: r.name, dept: r.dept || null, position: r.position || null, email: email || null, role, in_schedule: ['true', 'yes', '1'].includes(ins), off_days: pickDays(r.off_days || '', err), outlet_ids, team_id: teamId }
     const m = (ex || []).find(o => o.emp_no.toLowerCase() === r.emp_no.toLowerCase()); if (m) upd.push({ ...rec, id: m.id }); else add.push({ ...rec, sort_order: ++max }) })
@@ -719,7 +820,7 @@ function Crud({ table, keyF, fields, soft, order, outlets, sortable, batch, team
     onChange={e => { const s = new Set(val || []); e.target.checked ? s.add(v) : s.delete(v); onChange([...s].sort()) }} />{label}</label>)}</div>
   const cell = (f, val, onChange, key) => f.kv ? <select key={key} defaultValue={val ?? ''} onChange={e => onChange(e.target.value)}>{f.kv.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select> : f.multi === 'outlets' ? <div key={key}>{boxes((outlets || []).map(o => [o.id, o.name]), val, onChange)}</div>
     : f.multi === 'dow' ? <div key={key}>{boxes(DOW.map((n, i) => [i, n]), val, onChange)}</div>
-    : f.opts ? <select key={key} defaultValue={val ?? f.def} onChange={e => onChange(e.target.value)}>{f.opts.map(o => <option key={o} value={o}>{f.k === 'role' ? roleLabel(o) : o}</option>)}</select>
+    : f.opts ? <select key={key} defaultValue={val ?? f.def} onChange={e => onChange(e.target.value)}>{f.opts.map(o => <option key={o} value={o}>{optLabel(f.k, o)}</option>)}</select>
     : <input key={key} defaultValue={val ?? ''} placeholder={f.label} onBlur={e => onChange(e.target.value)} />
   return (<div className="card scroll"><div style={{ marginBottom: 8 }}><small>Drag a column's right edge to resize{sortable ? '; drag ⠿ to re-order rows' : ''}.</small> <button className="btn alt sm" onClick={resetW}>Reset widths</button>{soft && <label style={{ marginLeft: 12 }}><input type="checkbox" checked={showRemoved} onChange={e => setShowRemoved(e.target.checked)} /> Show removed{rows.some(r => !r.active) ? ` (${rows.filter(r => !r.active).length})` : ''}</label>}</div>
     {batch && <BatchImport kind={batch} onDone={load} teamId={teamId} roles={roles} />}
@@ -730,7 +831,7 @@ function Crud({ table, keyF, fields, soft, order, outlets, sortable, batch, team
       {sortable && <td draggable onDragStart={() => setDragId(r[keyF])} onDragEnd={() => setDragId(null)} style={{ cursor: 'grab', fontSize: 18 }} title="Drag to re-order">⠿</td>}
       {fields.map(f => <td key={f.k}>{own && !(selfEditable || []).includes(f.k) ? <span style={{ opacity: .75 }} title="Only the admin can change this">{String(r[f.k] ?? '')}</span> : cell(f, r[f.k], v => upd(r, f.k, v), r[keyF] + f.k + r[f.k])}</td>)}
       <td>{own ? <small>(you)</small> : <button className="btn bad" onClick={() => del(r)}>{soft ? (r.active ? 'Remove' : 'Restore') : 'Delete'}</button>}</td></tr> })}
-    <tr>{sortable && <td />}{fields.map(f => <td key={f.k}>{f.kv ? <small>this team</small> : f.multi ? <small>tick after adding</small> : f.opts ? <select value={nw[f.k] || f.def} onChange={e => setNw({ ...nw, [f.k]: e.target.value })}>{f.opts.map(o => <option key={o} value={o}>{f.k === 'role' ? roleLabel(o) : o}</option>)}</select>
+    <tr>{sortable && <td />}{fields.map(f => <td key={f.k}>{f.kv ? <small>this team</small> : f.multi ? <small>tick after adding</small> : f.opts ? <select value={nw[f.k] || f.def} onChange={e => setNw({ ...nw, [f.k]: e.target.value })}>{f.opts.map(o => <option key={o} value={o}>{optLabel(f.k, o)}</option>)}</select>
       : <input value={nw[f.k] || ''} placeholder={f.label} onChange={e => setNw({ ...nw, [f.k]: e.target.value })} />}</td>)}<td><button className="btn" onClick={add}>Add</button></td></tr>
   </tbody></table>{soft && <small>"Remove" hides it (history is kept). Tick "Show removed" to see removed items and "Restore" them.</small>}</div>)
 }
