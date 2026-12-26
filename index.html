@@ -190,7 +190,7 @@ const showV = (v, outlets) => !v ? '' : v.code || (v.outlet_id ? (outlets.find(o
 const MIN_WEEK_H = (window.SCHED_CONFIG || {}).MIN_WEEK_H || 44 // alert when a FULL Mon-Sun week has fewer net hours than this
 const roleLabel = r => (r === 'employee' ? 'Rx' : r) // display only; the stored role value stays 'employee'
 const optLabel = (k, o) => (k === 'role' ? roleLabel(o) : k === 'in_schedule' ? (o === 'true' ? 'Yes' : 'No') : o)
-const APP_VERSION = 'v2.6.0' // shown below the Sign in card. Change it here for each release (config.js is not used for this)
+const APP_VERSION = 'v2.7.0' // shown below the Sign in card. Change it here for each release (config.js is not used for this)
 const IDLE_MIN = (window.SCHED_CONFIG || {}).IDLE_MIN || 10 // auto sign-out after this many minutes without activity
 const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const MONS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
@@ -790,7 +790,9 @@ function BatchImport({ kind, onDone, teamId, roles }) {
 
 // Generic add / edit / remove list used for Employees, Outlets and Leave codes.
 // Drag a header's right edge to resize a column; drag the ⠿ handle to re-order rows (when sortable).
-function Crud({ table, keyF, fields, soft, order, outlets, sortable, batch, teamScoped, teamId, roles, hideRoles, selfId, selfEditable }) {
+function Crud({ table, keyF, fields, soft, order, outlets, sortable, batch, teamScoped, teamId, roles, hideRoles, selfId, selfEditable, colSort }) {
+  const [colOrder, setColOrder] = useState(() => { try { return JSON.parse(localStorage.getItem('o_' + table)) || [] } catch (e) { return [] } })
+  const [arrange, setArrange] = useState(false); const dragCol = useRef(null)
   const [rows, setRows] = useState([]); const [nw, setNw] = useState({}); const [dragId, setDragId] = useState(null); const [showRemoved, setShowRemoved] = useState(false)
   const [wd, setWd] = useState(() => { try { return JSON.parse(localStorage.getItem('w_' + table)) || {} } catch (e) { return {} } })
   const load = useCallback(async () => { let q = sb.from(table).select('*'); if (teamScoped) q = q.eq('team_id', teamId); if (sortable) q = q.order('sort_order'); const { data, error } = await q.order(order); if (error) alert(dbErr(error)); setRows((data || []).filter(r => !hideRoles || !hideRoles.includes(r.role) || r[keyF] === selfId)) }, [table, order, sortable, teamScoped, teamId, hideRoles, selfId])
@@ -800,6 +802,11 @@ function Crud({ table, keyF, fields, soft, order, outlets, sortable, batch, team
     const mv = e => { last = { ...base, [f.k]: Math.max(50, w0 + e.clientX - x0) }; setWd(last) }
     const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); try { localStorage.setItem('w_' + table, JSON.stringify(last)) } catch (e) {} }
     window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up) }
+  const rank = f => { const i = colOrder.indexOf(f.k); return i < 0 ? colOrder.length + fields.indexOf(f) : i }   // columns not saved yet go last
+  const cols = colSort ? [...fields].sort((a, b) => rank(a) - rank(b)) : fields
+  const moveCol = (k, to) => { const ks = cols.map(f => f.k), from = ks.indexOf(k); if (from < 0 || to < 0 || to >= ks.length || from === to) return
+    ks.splice(from, 1); ks.splice(to, 0, k); setColOrder(ks); try { localStorage.setItem('o_' + table, JSON.stringify(ks)) } catch (e) {} }
+  const resetOrder = () => { setColOrder([]); try { localStorage.removeItem('o_' + table) } catch (e) {} }
   const resetW = () => { setWd({}); try { localStorage.removeItem('w_' + table) } catch (e) {} }
   const drop = async target => { if (dragId == null || dragId === target[keyF]) return setDragId(null)
     const from = rows.findIndex(r => r[keyF] === dragId), to = rows.findIndex(r => r[keyF] === target[keyF]); const next = [...rows]; const [m] = next.splice(from, 1); next.splice(to, 0, m)
@@ -822,23 +829,27 @@ function Crud({ table, keyF, fields, soft, order, outlets, sortable, batch, team
     : f.multi === 'dow' ? <div key={key}>{boxes(DOW.map((n, i) => [i, n]), val, onChange)}</div>
     : f.opts ? <select key={key} defaultValue={val ?? f.def} onChange={e => onChange(e.target.value)}>{f.opts.map(o => <option key={o} value={o}>{optLabel(f.k, o)}</option>)}</select>
     : <input key={key} defaultValue={val ?? ''} placeholder={f.label} onBlur={e => onChange(e.target.value)} />
-  return (<div className="card scroll"><div style={{ marginBottom: 8 }}><small>Drag a column's right edge to resize{sortable ? '; drag ⠿ to re-order rows' : ''}.</small> <button className="btn alt sm" onClick={resetW}>Reset widths</button>{soft && <label style={{ marginLeft: 12 }}><input type="checkbox" checked={showRemoved} onChange={e => setShowRemoved(e.target.checked)} /> Show removed{rows.some(r => !r.active) ? ` (${rows.filter(r => !r.active).length})` : ''}</label>}</div>
+  return (<div className="card scroll"><div style={{ marginBottom: 8 }}><small>Drag a column's right edge to resize{sortable ? '; drag ⠿ to re-order rows' : ''}.</small> <button className="btn alt sm" onClick={resetW}>Reset widths</button>{colSort && <> <button className={arrange ? 'btn sm' : 'btn alt sm'} onClick={() => setArrange(!arrange)}>{arrange ? 'Done arranging' : 'Arrange columns'}</button> <button className="btn alt sm" onClick={resetOrder}>Reset order</button></>}{soft && <label style={{ marginLeft: 12 }}><input type="checkbox" checked={showRemoved} onChange={e => setShowRemoved(e.target.checked)} /> Show removed{rows.some(r => !r.active) ? ` (${rows.filter(r => !r.active).length})` : ''}</label>}</div>
     {batch && <BatchImport kind={batch} onDone={load} teamId={teamId} roles={roles} />}
     <table className="fx" style={{ tableLayout: 'fixed', width: fields.reduce((a, f) => a + W(f), 0) + 100 + (sortable ? 30 : 0) }}>
-      <colgroup>{sortable && <col style={{ width: 30 }} />}{fields.map(f => <col key={f.k} style={{ width: W(f) }} />)}<col style={{ width: 100 }} /></colgroup>
-      <thead><tr>{sortable && <th />}{fields.map(f => <th key={f.k} style={{ position: 'relative' }}>{f.label}<span className="rz" onMouseDown={e => drag(e, f)} /></th>)}<th /></tr></thead><tbody>
+      <colgroup>{sortable && <col style={{ width: 30 }} />}{cols.map(f => <col key={f.k} style={{ width: W(f) }} />)}<col style={{ width: 100 }} /></colgroup>
+      <thead><tr>{sortable && <th />}{cols.map((f, i) => <th key={f.k} style={{ position: 'relative', cursor: colSort ? 'grab' : undefined }} draggable={!!colSort}
+        onDragStart={ev => { dragCol.current = f.k; ev.dataTransfer.setData('text/plain', f.k) }} onDragOver={ev => { if (dragCol.current) ev.preventDefault() }}
+        onDrop={ev => { ev.preventDefault(); ev.stopPropagation(); if (dragCol.current) moveCol(dragCol.current, i); dragCol.current = null }} onDragEnd={() => { dragCol.current = null }}>{f.label}{arrange && <div>
+          <button type="button" className="btn alt sm" disabled={i === 0} aria-label={'Move ' + f.label + ' left'} onClick={() => moveCol(f.k, i - 1)}>◀</button>{' '}
+          <button type="button" className="btn alt sm" disabled={i === cols.length - 1} aria-label={'Move ' + f.label + ' right'} onClick={() => moveCol(f.k, i + 1)}>▶</button></div>}<span className="rz" onMouseDown={e => drag(e, f)} /></th>)}<th /></tr></thead><tbody>
     {rows.filter(r => !soft || showRemoved || r.active).map(r => { const own = !!selfId && r[keyF] === selfId; return <tr key={r[keyF]} onDragOver={e => sortable && e.preventDefault()} onDrop={() => sortable && drop(r)} style={{ opacity: soft && !r.active ? .45 : 1, outline: dragId === r[keyF] ? '2px dashed #1f4e79' : 'none', background: own ? '#eef6ff' : undefined }}>
       {sortable && <td draggable onDragStart={() => setDragId(r[keyF])} onDragEnd={() => setDragId(null)} style={{ cursor: 'grab', fontSize: 18 }} title="Drag to re-order">⠿</td>}
-      {fields.map(f => <td key={f.k}>{own && !(selfEditable || []).includes(f.k) ? <span style={{ opacity: .75 }} title="Only the admin can change this">{String(r[f.k] ?? '')}</span> : cell(f, r[f.k], v => upd(r, f.k, v), r[keyF] + f.k + r[f.k])}</td>)}
+      {cols.map(f => <td key={f.k}>{own && !(selfEditable || []).includes(f.k) ? <span style={{ opacity: .75 }} title="Only the admin can change this">{String(r[f.k] ?? '')}</span> : cell(f, r[f.k], v => upd(r, f.k, v), r[keyF] + f.k + r[f.k])}</td>)}
       <td>{own ? <small>(you)</small> : <button className="btn bad" onClick={() => del(r)}>{soft ? (r.active ? 'Remove' : 'Restore') : 'Delete'}</button>}</td></tr> })}
-    <tr>{sortable && <td />}{fields.map(f => <td key={f.k}>{f.kv ? <small>this team</small> : f.multi ? <small>tick after adding</small> : f.opts ? <select value={nw[f.k] || f.def} onChange={e => setNw({ ...nw, [f.k]: e.target.value })}>{f.opts.map(o => <option key={o} value={o}>{optLabel(f.k, o)}</option>)}</select>
+    <tr>{sortable && <td />}{cols.map(f => <td key={f.k}>{f.kv ? <small>this team</small> : f.multi ? <small>tick after adding</small> : f.opts ? <select value={nw[f.k] || f.def} onChange={e => setNw({ ...nw, [f.k]: e.target.value })}>{f.opts.map(o => <option key={o} value={o}>{optLabel(f.k, o)}</option>)}</select>
       : <input value={nw[f.k] || ''} placeholder={f.label} onChange={e => setNw({ ...nw, [f.k]: e.target.value })} />}</td>)}<td><button className="btn" onClick={add}>Add</button></td></tr>
   </tbody></table>{soft && <small>"Remove" hides it (history is kept). Tick "Show removed" to see removed items and "Restore" them.</small>}</div>)
 }
 const EMP_FIELDS = [{ k: 'emp_no', label: 'Emp No', w: 90 }, { k: 'name', label: 'Name', w: 150 }, { k: 'dept', label: 'Dept', w: 160 }, { k: 'position', label: 'Position', w: 90 },
   { k: 'email', label: 'Login email', w: 230 }, { k: 'role', label: 'Role', opts: ['employee', 'locum', 'superior', 'admin'], def: 'employee', w: 105 },
   { k: 'in_schedule', label: 'In schedule?', opts: ['true', 'false'], def: 'true', w: 90 },
-  { k: 'off_days', label: 'Always off on (every week)', multi: 'dow', w: 300 }, { k: 'outlet_ids', label: 'Outlets allowed (none ticked = any)', multi: 'outlets', w: 280 }]
+  { k: 'off_days', label: 'Always off on (every week)', multi: 'dow', w: 300 }, { k: 'outlet_ids', label: 'Outlets allowed (none ticked = any)', multi: 'outlets', w: 280 }, { k: 'remark', label: 'Remark', w: 240 }]
 const OUT_FIELDS = [{ k: 'name', label: 'Outlet name', w: 170 }, { k: 'site_id', label: 'Site ID', w: 90 }, { k: 'in_time', label: 'In (0900)', w: 90 }, { k: 'out_time', label: 'Out (2130)', w: 90 },
   { k: 'optional_days', label: 'Optional on (may be left empty)', multi: 'dow', w: 300 }]
 const TEAM_FIELDS = [{ k: 'name', label: 'Team name', w: 200 }, { k: 'location', label: 'Location (printed on this team\'s Excel export)', w: 280 }]
@@ -915,7 +926,7 @@ function App() {
       <span className="sp" />{me.name} ({roleLabel(me.role)}) <button onClick={async () => { const p = prompt('New password (min 6 characters)'); if (p) { const { error } = await sb.auth.updateUser({ password: p }); alert(error ? error.message : 'Password changed') } }}>Change password</button> <button onClick={() => sb.auth.signOut()}>Sign out</button></header>
     <main>{tab === 'my' && <MySchedule me={me} codes={codes} outlets={outlets} month={month} setMonth={setMonth} />}{tab === 'tview' && !staff && <TeamView me={me} codes={codes} outlets={outlets} month={month} setMonth={setMonth} />}{tab === 'team' && staff && <Staff key={teamId} me={me} codes={codes} outlets={outlets} teamId={teamId} team={team} month={month} setMonth={setMonth} />}
       {tab === 'outlets' && staff && <Crud key={'o' + teamId} table="sched_outlets" keyF="id" fields={OUT_FIELDS} soft sortable batch="outlets" order="name" teamScoped teamId={teamId} />}
-      {tab === 'emps' && staff && <Crud key={'e' + teamId + empFields.length} table="sched_employees" keyF="id" fields={empFields} soft sortable batch="employees" order="emp_no" outlets={outlets} teamScoped teamId={teamId} roles={roles} hideRoles={admin ? null : HIDE_ROLES} selfId={admin ? null : me.id} selfEditable={SELF_EDIT} />}
+      {tab === 'emps' && staff && <Crud key={'e' + teamId + empFields.length} table="sched_employees" keyF="id" fields={empFields} soft sortable batch="employees" order="emp_no" outlets={outlets} teamScoped colSort teamId={teamId} roles={roles} hideRoles={admin ? null : HIDE_ROLES} selfId={admin ? null : me.id} selfEditable={SELF_EDIT} />}
       {tab === 'teams' && admin && <Crud table="sched_teams" keyF="id" fields={TEAM_FIELDS} soft sortable order="name" />}
       {tab === 'codes' && admin && <Crud table="sched_leave_codes" keyF="code" fields={LC_FIELDS} order="code" />}</main>
   </>)

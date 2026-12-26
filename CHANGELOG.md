@@ -8,6 +8,20 @@ Legend: **Added** new things · **Changed** existing behaviour · **Fixed** bugs
 
 ---
 
+## v2.7.0 – 2026-12-25
+
+### Added
+- **Remark column** on the Employees tab, for noting each person's preferences. By default it sits after "Outlets allowed" (admins also see "Team" after it).
+- **Re-arrange columns** on the Employees tab: drag a column heading, or click "Arrange columns" and use ◀ ▶ (for phones). "Reset order" restores the default. The order is remembered in that browser only.
+
+### Database
+- Run `supabase/employee_remark.sql` once, **before** uploading the new `index.html`.
+
+### Files to re-upload
+- `index.html`
+
+---
+
 ## v2.6.0 – 2026-12-25
 
 ### Changed
